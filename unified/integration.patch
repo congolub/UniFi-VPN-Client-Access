@@ -9,7 +9,7 @@
 @@ -175 +175 @@
 -  return h(NativeLayout,{selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
 +  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
-@@ -182,0 +183,407 @@
+@@ -182,0 +183,415 @@
 +
 +function AccessPanel({embedded=false}={}) {
 +  const {themeName} = useTheme();
@@ -294,7 +294,9 @@
 +    '--awg-bg': token('neutral-00', dark ? '#131416' : '#fff'),
 +    '--awg-panel': token('neutral-02', dark ? '#202225' : '#f5f6f8'),
 +    '--awg-border': token('neutral-03', dark ? '#3a3d41' : '#dadddf'),
-+    '--awg-blue': token('ublue-06', '#4595ff'),
++    '--awg-blue': token('ublue-06', dark ? '#579aff' : '#165dcc'),
++    '--awg-radius': i(309130).kc || '8px',
++    '--awg-secondary': token('neutral-08', dark ? '#b7bcc2' : '#676f79'),
 +    '--awg-red': token('red-06', '#e36767')
 +  };
 +  const [catalog, setCatalog] = React.useState(null);
@@ -353,14 +355,20 @@
 +    }
 +  }
 +  function field(label, value, choices, onChange, disabled) {
-+    return h('label',{className:'awg-field',style:{display:'grid',gap:6}},
++    return h('label',{className:'awg-field'},
 +      h('span',{className:'awg-label'},label),
 +      h('select',{value,disabled,onChange:event=>onChange(event.target.value)},
 +        h('option',{value:'',disabled:true},'Выберите…'),
 +        choices.map(([id,label,unavailable])=>h('option',{key:id,value:id,disabled:unavailable},label))));
 +  }
 +  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'siteMagicTransit'},
-+    h('div',{'data-awg-panel':'',style},h('style',null,CSS),
++    h('div',{'data-awg-panel':'','data-site-transit':'',style},h('style',null,CSS+`
++[data-site-transit][data-awg-panel]{border-color:var(--awg-border)}
++[data-site-transit] .awg-field{display:block;min-width:0}
++[data-site-transit] .awg-label{color:var(--awg-secondary);opacity:1}
++[data-site-transit] .transit-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px}
++[data-site-transit] .transit-fields select:disabled{opacity:.55}
++`),
 +      h('div',{className:'awg-top'},h('div',null,h('h2',null,'Транзит Site Magic'),
 +        h('p',{className:'awg-muted'},'Выход в интернет для трафика с удалённых шлюзов.'))),
 +      h('p',{className:'awg-notice'},'Правило применяется только к интернет-трафику, который уже направлен сюда через Site Magic. Доступ к локальным подсетям и сетям других шлюзов Site Magic идёт по обычным маршрутам.'),
@@ -368,7 +376,7 @@
 +      message && h('p',{className:'awg-small',role:'status'},message),
 +      !catalog ? h('p',null,'Загрузка…') :
 +      !sites.size ? h('p',null,'Нет удалённых подсетей Site Magic.') :
-+      h('section',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))',gap:16}},
++      h('section',{className:'transit-fields'},
 +        field('Удалённый шлюз',siteId,[...sites],id=>{setSiteId(id);setSource('');setExit('');setMessage('');},busy),
 +        field('Подсеть-источник',source,subnets.length ? [
 +          ['all-subnets','Выбрать все ('+subnets.length+')'],
