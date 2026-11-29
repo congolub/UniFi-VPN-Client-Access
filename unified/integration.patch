@@ -1,28 +1,15 @@
 --- a/panel-module.js
 +++ b/panel-module.js
-@@ -1,4 +1,4 @@
- "use strict";
+@@ -2 +2 @@
 -i.d(t,{A:()=>Panel});
 +i.d(t,{A:()=>UnifiedPanel,Access:()=>LegacyAccess,Transit:()=>LegacyTransit});
- const React=i(602086), h=React.createElement, Redux=i(977872), NativeLayout=i(794612).A;
- const NativeButton=i(997872).A, NativeInput=i(206725).A, NativeLink=i(502129).A;
-@@ -73,5 +73,5 @@
- const ago=stamp=>stamp?Math.max(0,Math.floor(Date.now()/1000-stamp))+' с назад':'—';
- const stateName={active:'Работает',fallback:'Через резерв',error:'Нет соединения',disabled:'Выключено',unbound:'Нет профиля UniFi',pending:'Подключается…',stopping:'Отключается…'};
+@@ -75 +75 @@
 -function Panel(){
 +function Panel({embedded=false}={}){
-   const dispatch=Redux.wA(), native=Redux.d4(NetworkSelectors.Zl), policies=Redux.d4(TrafficSelectors.iE);
-   const {themeName}=useTheme(), policyPath=usePath(`${Routes.p7}?${Routes.Rp}=${Routes.HJ}`);
-@@ -173,5 +173,5 @@
-   style['--awg-secondary']=color('neutral-08',themeName==='dark'?'#b7bcc2':'#676f79');
-   const list=h('div',{className:'awg-list'},rows.length?h(Statistics,{rows,onOpen:open,theme:themeName,status}):empty);
+@@ -175 +175 @@
 -  return h(NativeLayout,{selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
 +  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
-     h('div',{className:'awg-top'},h('div',null,h('h2',null,'AmneziaWG Client'),h('p',{className:'awg-muted'},'Подключения AmneziaWG и резервирование')),h('div',{className:'awg-top-actions'},button('Добавить подключение',()=>{setTab('connections');open(null)},'primary',rows.length>=(snapshot?.limit||4)),h('button',{type:'button',className:'awg-gear',title:'Настройки','aria-label':'Настройки AmneziaWG','aria-pressed':tab==='settings',disabled:!!busy,onClick:()=>{setTab(tab==='settings'?'connections':'settings');setForm(null)}},h('svg',{width:20,height:20,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.5,'aria-hidden':true},h('path',{d:'M9.5 3h5l.5 3 2 1.2 2.8-1 2.5 4.3L20 12l.3 2.4 2 2-2.5 4.3-2.8-1-2 1.2-.5 3h-5l-.5-3-2-1.2-2.8 1-2.5-4.3 2-2L4 12l-2.3-1.5 2.5-4.3 2.8 1L9 6z',transform:'translate(2 0) scale(.83)'}),h('circle',{cx:12,cy:12,r:3}))))),
-     tab==='settings'?h('div',{className:'awg-tabs'},h('button',{type:'button',onClick:()=>setTab('connections')},'‹ К подключениям'),h('span',null,'Настройки')):h('div',{className:'awg-tabs',role:'tablist','aria-label':'AmneziaWG'},['connections','events'].map(value=>h('button',{type:'button',role:'tab','aria-selected':tab===value,key:value,onClick:()=>{if(!busy){setTab(value);setForm(null);setConfirm(false)}}},value==='connections'?'Подключения':'События'))),
-@@ -181,2 +181,409 @@
-   ));
- }
+@@ -182,0 +183,407 @@
 +
 +function AccessPanel({embedded=false}={}) {
 +  const {themeName} = useTheme();
@@ -432,15 +419,9 @@
 +}
 --- a/panel_service.py
 +++ b/panel_service.py
-@@ -13,4 +13,5 @@
- import signal
- import socketserver
+@@ -14,0 +15 @@
 +import subprocess
- import threading
- import time
-@@ -29,4 +30,78 @@
- TELEMETRY = None
- LAST_ERROR = ''
+@@ -30,0 +32,74 @@
 +
 +
 +def vpn_client_access_catalog():
@@ -515,11 +496,7 @@
 +        env={**os.environ, 'PGOPTIONS': '-c default_transaction_read_only=on -c statement_timeout=3000'},
 +    )
 +    return json.loads(result.stdout)
- 
- 
-@@ -93,4 +168,18 @@
-         if not self.authorized():
-             return self.reply({'error': 'Нужна сессия администратора UniFi'}, 403)
+@@ -94,0 +170,14 @@
 +        if self.path == '/vpn-client-access':
 +            try:
 +                from vpn_access_pilot import BACKUP, PENDING, live_assignments, read_json
@@ -534,11 +511,7 @@
 +                return self.reply({**vpn_client_access_catalog(), 'transitRules': settings()})
 +            except (OSError, subprocess.SubprocessError, ValueError):
 +                return self.reply({'error': 'Не удалось загрузить настройки транзита'}, 503)
-         if self.path == '/metrics':
-             return self.reply(TELEMETRY.public())
-@@ -103,4 +192,42 @@
-         if not self.authorized(True):
-             return self.reply({'error': 'Нужна сессия администратора и действующий CSRF-токен'}, 403)
+@@ -104,0 +194,38 @@
 +        transit_actions = {'/site-magic-transit': 'save', '/site-magic-transit/remove': 'remove'}
 +        if self.path in transit_actions:
 +            try:
@@ -577,11 +550,7 @@
 +                return self.reply({'error': str(error)}, 400)
 +            except (OSError, subprocess.SubprocessError):
 +                return self.reply({'error': 'Не удалось запустить тест. Правила автоматически снимаются.'}, 503)
-         if self.path != '/configure':
-             return self.reply({'error': 'Not found'}, 404)
-@@ -264,4 +391,14 @@
-         except Exception:
-             LAST_ERROR = 'Внешний доступ не запущен. Проверьте порт, сертификат и настройки.'
+@@ -265,0 +393,10 @@
 +        try:
 +            subprocess.run(['/usr/bin/python3', str(ROOT / 'vpn_access_pilot.py'), 'reconcile'],
 +                           check=True, timeout=9)
@@ -592,79 +561,46 @@
 +                           check=True, timeout=12)
 +        except (OSError, subprocess.SubprocessError):
 +            pass
-         STOP.wait(10)
- 
 --- a/ui_adapter.py
 +++ b/ui_adapter.py
-@@ -49,5 +49,5 @@
-     s = once(s, anchor, anchor + '{id:"amnezia",path:"amnezia",component:i(790001).A},')
-     anchor = '(0,s.jsx)(g.A,{title:(0,s.jsx)(p.sA,{id:"COMMON_SITE_TO_SITE_VPN"})'
+@@ -51 +51 @@
 -    card = '(0,s.jsx)(g.A,{title:"AmneziaWG Client",description:"Подключения AmneziaWG и резервирование.",to:o.replace(/client$/, "amnezia"),isSelected:"amnezia"===t,connector:"amnezia"===t?(0,s.jsx)(M.A,{}):null}),'
 +    card = '(0,s.jsx)(g.A,{title:"VPN Suite",description:"AmneziaWG, доступ VPN-клиентов и транзит Site Magic.",to:o.replace(/client$/, "amnezia"),isSelected:"amnezia"===t,connector:"amnezia"===t?(0,s.jsx)(M.A,{}):null}),'
-     s = once(s, anchor, card + anchor)
-     anchor = 'renderCell:({protocol:e,enabled:t})=>(0,n.jsx)(o.A,{color:t?"inherit":"disabled",children:(0,n.jsx)(l.sA,{id:e||"COMMON_FALLBACK"})})'
-@@ -88,6 +88,6 @@
-     602086: (902503, (), ('exports=',)),
-     977872: (828193, ('wA', 'd4'), ('react.element',)),
+@@ -90,2 +90,2 @@
 -    997872: (664439, ('A',), ('stateIcon', 'variant')),
 -    206725: (60483, ('A',), ('arrowSize', 'onChange', 'placeholder')),
 +    997872: (896348, ('A',), ('stateIcon', 'variant')),
 +    206725: (215216, ('A',), ('arrowSize', 'onChange', 'placeholder')),
-     502129: (561928, ('A',), ('.Link', 'themeName')),
-     553732: (974983, ('Sk', 'VS', 'ux', 'wR'), ('idField:', 'remove_references=true')),
-@@ -99,7 +99,7 @@
-     43506: (834967, ('A', 'N'), ('URLSearchParams', 'useCallback', 'split("/")')),
-     418905: (541992, ('u',), ('useContext',)),
+@@ -101 +101 @@
 -    11203: (29191, ('Ay',), ('desktop-color-ublue-06-dark',)),
 +    11203: (252914, ('Ay',), ('desktop-color-ublue-06-dark',)),
-     309130: (526393, ('kc',), ('desktop-spacing-base-02',)),
+@@ -103 +103 @@
 -    909452: (298291, ('A',), ('speedTestData', 'animationBuffer')),
 +    909452: (793876, ('A',), ('speedTestData', 'animationBuffer')),
-     122109: (297933, ('A',), ('Icon:', 'desktop-color-aqua-06-')),
-     964978: (556222, ('A',), ('Icon:', 'desktop-color-purple-06-')),
-@@ -133,5 +133,5 @@
-         # exporting Ch. Refuse a changed limit instead of silently guessing.
-         validate_contract(index, 135502, ('A',),
+@@ -135 +135 @@
 -                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'F<8'))
 +                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'W<8'))
-     return bindings
- 
-@@ -240,10 +240,11 @@
-     newroute = route[0].replace('/vpn/client', '/vpn/amnezia').replace('page:' + route[1] + ',',
-         'page:(0,' + lazy[1] + '.lazy)(()=>'+load+'.then(()=>({default:' + require + '(790001).A}))),')
+@@ -242 +242,3 @@
 -    router = once(router, route[0], route[0] + ',' + newroute)
 +    accessroute = newroute.replace('/vpn/amnezia', '/vpn/client-access').replace('(790001).A}', '(790001).Access}')
 +    transitroute = accessroute.replace('/vpn/client-access', '/vpn/site-magic-transit').replace('(790001).Access}', '(790001).Transit}')
 +    router = once(router, route[0], route[0] + ',' + newroute + ',' + accessroute + ',' + transitroute)
-     layout = originals['vpn-layout.js'].decode()
-     card = unique(r'\(0,(' + IDENT + r')\.jsx\)\((' + IDENT + r')\.A,\{title:\(0,\1\.jsx\)\(' + IDENT + r'\.sA,\{id:"COMMON_SITE_TO_SITE_VPN"\}\)', layout)
+@@ -245 +247 @@
 -    newcard = '(0,'+card[1]+'.jsx)('+card[2]+'.A,{title:"AmneziaWG Client",description:"Подключения AmneziaWG и резервирование.",to:"[site]/settings/vpn/amnezia"}),'
 +    newcard = '(0,'+card[1]+'.jsx)('+card[2]+'.A,{title:"VPN Suite",description:"AmneziaWG, доступ VPN-клиентов и транзит Site Magic.",to:"[site]/settings/vpn/amnezia"}),'
-     layout = once(layout, card[0], newcard + card[0])
+@@ -247 +248,0 @@
 -    # Keep the section selection and spacing aligned with the native sidebar.
-     layout = once(layout, '["server","client","siteToSite"]', '["server","client","siteToSite","amnezia"]')
-     layout = once(layout, 'siteToSite:"[site]/settings/vpn/site-to-site"', 'siteToSite:"[site]/settings/vpn/site-to-site",amnezia:"[site]/settings/vpn/amnezia"')
 --- a/config_parser.py
 +++ b/config_parser.py
-@@ -14,4 +14,6 @@
-         if current is None or '=' not in line:raise ValueError('Неверный формат конфигурации')
-         k,v=map(str.strip,line.split('=',1)); allowed=IFIELDS if current=='[Interface]' else PFIELDS
+@@ -15,0 +16,2 @@
 +        if current == '[Interface]' and k in ('i1', 'i2', 'i3', 'i4', 'i5'):
 +            k = k.upper()
-         if k not in allowed:raise ValueError('Неподдерживаемый параметр: '+k[:40])
-         if k in sections[current]:raise ValueError('Повторяющийся параметр: '+k)
 --- a/service.py
 +++ b/service.py
-@@ -27,4 +27,6 @@
- WAKE = threading.Event()
- MUTATION = threading.RLock()
+@@ -28,0 +29,2 @@
 +WAN1_RETRY_SECONDS = 300
 +WAN_FAILURE_THRESHOLD = 2
- 
- 
-@@ -34,4 +36,25 @@
-         raise RuntimeError('Не удалось выполнить ' + Path(args[0]).name)
-     return result.stdout
+@@ -35,0 +38,21 @@
 +
 +
 +def wan_target(wan):
@@ -686,33 +622,17 @@
 +        raise ValueError(f'Не найден интерфейс WAN{wan} для AmneziaWG')
 +    return mark, table.split('.', 1)[1]
 +
- 
- 
-@@ -104,4 +127,6 @@
-         self.generation = 0
-         self.next_probe = 0
+@@ -105,0 +129,2 @@
 +        self.wan = 1
 +        self.retry_wan1_at = 0
-         self.connecting = False
- 
-@@ -184,5 +209,6 @@
-         self.latency = 0
- 
+@@ -186 +211,2 @@
 -    def start(self, text):
 +    def start(self, text, wan=1):
 +        mark, _ = wan_target(wan)
-         address, engine = parse(text)
-         if ipaddress.ip_interface(address).ip in ipaddress.ip_network('10.254.240.0/24'):
-@@ -200,4 +226,6 @@
-             time.sleep(.1)
-         run(AWG, 'setconf', self.out, str(self.path / 'engine.conf'))
+@@ -201,0 +228,2 @@
 +        run(AWG, 'set', self.out, 'fwmark', mark)
 +        self.wan = wan
-         run('ip', 'link', 'set', self.out, 'netns', NS)
-         ns('ip', 'addr', 'replace', str(ipaddress.ip_interface(address).ip) + '/32', 'dev', self.out, 'noprefixroute')
-@@ -209,8 +237,17 @@
- 
-     def probe(self):
+@@ -211,4 +239,13 @@
 -        output = ns('curl', '-4', '--interface', self.out, '--connect-timeout', '4', '--max-time', '7', '--fail', '--silent',
 -                    '--write-out', '\nawg_time=%{time_starttransfer}', 'https://1.1.1.1/cdn-cgi/trace', timeout=9)
 -        values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
@@ -730,11 +650,7 @@
 +                continue
 +        else:
 +            raise RuntimeError('AWG: ни один HTTPS-адрес проверки не ответил')
-         handshake = max([int(line.split()[1]) for line in run(AWG, 'show', self.out, 'latest-handshakes').splitlines()] or [0])
-         if not handshake:
-@@ -220,4 +257,18 @@
-         return {'ip': ip, 'handshake': handshake, 'latency': round(float(values.get('awg_time', 0)) * 1000),
-                 'received': sum(int(x[1]) for x in counters), 'sent': sum(int(x[2]) for x in counters)}
+@@ -221,0 +259,14 @@
 +
 +    def probe_with_wan_status(self):
 +        result = self.probe()
@@ -749,28 +665,17 @@
 +            except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
 +                pass
 +        return result, wan1_ready
- 
-     def set_result(self, result):
-@@ -258,5 +309,5 @@
-         return {**{k: self.meta.get(k) for k in ('name', 'filename', 'backup', 'auto_return', 'network_id')},
-                 'id': self.id, 'enabled': self.enabled, 'bound': self.bound, 'phase': self.phase,
+@@ -260 +311 @@
 -                'healthy': self.healthy, 'active_exit': self.active_exit, 'checked': self.checked,
 +                'healthy': self.healthy, 'wan': self.wan, 'active_exit': self.active_exit, 'checked': self.checked,
-                 'last_handshake': self.handshake, 'ip': self.ip, 'latency': self.latency,
-                 'received': self.received, 'sent': self.sent, 'message': self.message}
-@@ -333,10 +384,23 @@
-             if self.items.get(ident) is not connection or not connection.enabled or connection.generation != generation:
-                 continue
+@@ -335,2 +386,4 @@
 -            try:
 -                connection.set_result(future.result())
 +            wan1_ready = False
 +            try:
 +                result, wan1_ready = future.result()
 +                connection.set_result(result)
-                 connection.message = ''
-             except Exception:
-                 connection.set_result(None)
-             connection.next_probe = time.monotonic() + 10
+@@ -340,0 +394,11 @@
 +            if connection.failures >= WAN_FAILURE_THRESHOLD or wan1_ready:
 +                target = 2 if connection.wan == 1 else 1
 +                try:
@@ -782,18 +687,10 @@
 +                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
 +                    connection.retry_wan1_at = time.monotonic() + WAN1_RETRY_SECONDS
 +                    connection.message = f'Не удалось запустить туннель через WAN{target}'
- 
-     def tick(self):
-@@ -376,5 +440,5 @@
-         for connection in pending:
-             if connection.id not in self.probes and time.monotonic() >= connection.next_probe:
+@@ -378 +442 @@
 -                self.probes[connection.id] = (self.pool.submit(connection.probe), connection, connection.generation)
 +                self.probes[connection.id] = (self.pool.submit(connection.probe_with_wan_status), connection, connection.generation)
-         for connection in self.items.values():
-             if time.monotonic() >= connection.preparing_until:
-@@ -429,6 +493,12 @@
-             c.preparing_until = time.monotonic() + 180
-             c.route('')
+@@ -431,2 +495,8 @@
 -            c.start(text)
 -            c.set_result(c.probe())
 +            try:
@@ -804,30 +701,16 @@
 +                result = c.probe()
 +                c.retry_wan1_at = time.monotonic() + WAN1_RETRY_SECONDS
 +            c.set_result(result)
-             if old:
-                 save(c.path / 'previous.conf', old)
-@@ -454,5 +524,5 @@
-             if isinstance(error, ValueError):
-                 raise error
+@@ -456 +526 @@
 -            raise ValueError('AWG не прошёл проверку соединения. Проверьте конфиг и доступность сервера. Прежний конфиг сохранён.')
 +            raise ValueError('AWG не прошёл проверку через WAN1 и WAN2. Проверьте доступность сервера. Прежний конфиг сохранён.')
- 
-     def remove(self, ident, check_native=True):
 --- a/recovery.py
 +++ b/recovery.py
-@@ -25,5 +25,5 @@
-          'ui_adapter.py', 'prepare_install.py', 'portal_compatibility.py',
-          'route.conf.template', 'panel-module.js', 'settings-panel.js', 'statistics-panel.js')
+@@ -27 +27 @@
 -OPTIONAL_FILES = ('frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
 +OPTIONAL_FILES = ('vpn_access_pilot.py', 'site_magic_transit.py', 'frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
-                   'backup/vpn-layout.js', 'backup/vpn-client.js')
- 
 --- a/install.sh
 +++ b/install.sh
-@@ -43,5 +43,5 @@
- chmod 700 "$ROOT/connections"
- install -m 755 "$HERE/bin/awg" "$HERE/bin/amneziawg-go" "$ROOT/bin/"
+@@ -45 +45 @@
 -for file in compatibility.py config_parser.py service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do
 +for file in compatibility.py config_parser.py vpn_access_pilot.py site_magic_transit.py service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do
-  install -m 700 "$HERE/$file" "$ROOT/$file"
- done
