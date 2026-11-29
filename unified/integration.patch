@@ -18,8 +18,8 @@
 +  const style = {
 +    '--awg-bg': token('neutral-00', dark ? '#131416' : '#fff'),
 +    '--awg-panel': token('neutral-02', dark ? '#202225' : '#f5f6f8'),
-+    '--awg-border': token('neutral-03', dark ? '#3a3d41' : '#dadddf'),
-+    '--awg-blue': token('ublue-06', dark ? '#579aff' : '#165dcc'),
++    '--awg-border': token('neutral-03', dark ? '#303238' : '#e6e8eb'),
++    '--awg-blue': token('ublue-06', '#4197ff'),
 +    '--awg-red': token('red-06', dark ? '#ff8585' : '#b92424'),
 +    '--awg-radius': i(309130).kc,
 +    '--awg-secondary': token('neutral-08', dark ? '#b7bcc2' : '#676f79')
@@ -150,7 +150,7 @@
 +    setPending(null);
 +    setMessage('Правила сохранены на шлюзе для запуска после перезагрузки.');
 +  });
-+  const audience = !server ? null : h('section',{className:'wg-access-audience','aria-label':'Клиенты VPN'},
++  const audience = !server ? null : h('section',{className:'awg-section wg-access-audience','aria-label':'Клиенты VPN'},
 +    h('h3',null,'Клиенты VPN'),
 +    h('label',{className:'awg-field'},h('span',{className:'awg-label'},'VPN-сервер'),
 +      h('select',{value:server.id,onChange:event=>setServerId(event.target.value)},servers.map(item =>
@@ -161,7 +161,7 @@
 +    h('label',{className:'awg-check'},h('input',{type:'checkbox',checked:allClients,disabled:openvpn,
 +      onChange:event=>updateRecipients({...target,all:event.target.checked})}),'Применить ко всем клиентам'),
 +    openvpn && h('p',{className:'awg-small'},'Для OpenVPN доступны настройки на весь сервер.'));
-+  const editor = !server ? null : h('section',{className:'awg-drawer','aria-label':'Настройки доступа'},
++  const editor = !server ? null : h('section',{className:'awg-section wg-access-editor','aria-label':'Настройки доступа'},
 +    h('div',{className:'awg-drawer-head'},h('h3',null,'Настройки доступа')),
 +    h('p',{className:'awg-small'},scopeStatus),
 +    h(AccessOptions,{key:draftKey+':home',label:'Домашние сети',items:homeNetworks.map(item =>
@@ -193,7 +193,7 @@
 +        h(NativeButton,{type:'button',variant:'primary',disabled:busy || !verified,
 +          onClick:applySelection},'Применить'))));
 +  const extraCss = `
-+[data-wg-access][data-awg-panel]{border-color:var(--awg-border)}
++[data-wg-access] .wg-access-grid > .awg-section{margin-bottom:0;min-width:0}
 +[data-wg-access] .wg-access-backup{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;margin:0 0 16px;border:1px solid var(--awg-border);border-radius:var(--awg-radius);background:var(--awg-panel)}
 +[data-wg-access] .wg-access-backup .awg-actions,[data-wg-access] .wg-access-footer .awg-actions{margin:0}
 +[data-wg-access] .wg-access-footer{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--awg-border)}
@@ -216,14 +216,14 @@
 +[data-wg-access] .wg-access-field-head .awg-label{margin:0}
 +[data-wg-access] .wg-access-rule span:last-child{margin-left:auto;text-align:right}
 +[data-wg-access] .awg-notice{margin-bottom:20px}
-+@container (max-width:520px){[data-wg-access] .wg-access-grid{grid-template-columns:1fr}[data-wg-access] .awg-drawer{border-left:0;padding-left:0;border-top:1px solid var(--awg-border);padding-top:14px}}
++@container (max-width:520px){[data-wg-access] .wg-access-grid{grid-template-columns:1fr}}
 +[data-wg-access]{container-type:inline-size}
 +`;
 +  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'clientAccess'},h('div',{'data-awg-panel':'','data-wg-access':'',style},h('style',null,CSS+extraCss),
 +    h('div',{className:'awg-top'},h('div',null,h('h2',null,'Доступ VPN-клиентов'),
 +      h('p',{className:'awg-muted'},server ? [server.name,server.subnet].filter(Boolean).join(' · ') : 'VPN-серверы UniFi'))),
 +    h('p',{className:'awg-notice'},'WireGuard IPv4. Проверка включает правила. «Применить» сохраняет их после перезагрузки.'),
-+    h('section',{className:'wg-access-backup','aria-label':'Резервная копия маршрутов'},
++    h('section',{className:'awg-section wg-access-backup','aria-label':'Резервная копия маршрутов'},
 +      h('div',null,h('strong',null,'Резервная копия маршрутов'),
 +        h('p',{className:'awg-small'},backup ? 'Создана в '+new Date(backup.created).toLocaleString() : 'Точка восстановления ещё не создана.')),
 +      h('div',{className:'awg-actions'},
@@ -293,8 +293,8 @@
 +  const style = {
 +    '--awg-bg': token('neutral-00', dark ? '#131416' : '#fff'),
 +    '--awg-panel': token('neutral-02', dark ? '#202225' : '#f5f6f8'),
-+    '--awg-border': token('neutral-03', dark ? '#3a3d41' : '#dadddf'),
-+    '--awg-blue': token('ublue-06', dark ? '#579aff' : '#165dcc'),
++    '--awg-border': token('neutral-03', dark ? '#303238' : '#e6e8eb'),
++    '--awg-blue': token('ublue-06', '#4197ff'),
 +    '--awg-radius': i(309130).kc || '8px',
 +    '--awg-secondary': token('neutral-08', dark ? '#b7bcc2' : '#676f79'),
 +    '--awg-red': token('red-06', '#e36767')
@@ -363,7 +363,7 @@
 +  }
 +  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'siteMagicTransit'},
 +    h('div',{'data-awg-panel':'','data-site-transit':'',style},h('style',null,CSS+`
-+[data-site-transit][data-awg-panel]{border-color:var(--awg-border)}
++[data-site-transit] .transit-fields{margin-bottom:0}
 +[data-site-transit] .awg-field{display:block;min-width:0}
 +[data-site-transit] .awg-label{color:var(--awg-secondary);opacity:1}
 +[data-site-transit] .transit-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px}
@@ -376,7 +376,7 @@
 +      message && h('p',{className:'awg-small',role:'status'},message),
 +      !catalog ? h('p',null,'Загрузка…') :
 +      !sites.size ? h('p',null,'Нет удалённых подсетей Site Magic.') :
-+      h('section',{className:'transit-fields'},
++      h('section',{className:'awg-section transit-fields'},
 +        field('Удалённый шлюз',siteId,[...sites],id=>{setSiteId(id);setSource('');setExit('');setMessage('');},busy),
 +        field('Подсеть-источник',source,subnets.length ? [
 +          ['all-subnets','Выбрать все ('+subnets.length+')'],
@@ -387,7 +387,7 @@
 +        selectedRule && h(NativeButton,{type:'button',disabled:busy,onClick:()=>act(true)},'Удалить правило'),
 +        h(NativeButton,{type:'button',variant:'primary',disabled:busy || !siteId || !source || !exit,
 +          onClick:()=>act()},'Применить')),
-+      saved.length > 0 && h('section',{style:{marginTop:18}},
++      saved.length > 0 && h('section',{className:'awg-section',style:{marginTop:18}},
 +        h('h3',null,'Сохранённые правила'),
 +        h('ul',null,saved.map(row=>h('li',{key:row.site+'/'+row.source},
 +          [sites.get(row.site) || 'Шлюз недоступен',
@@ -413,12 +413,12 @@
 +  const accent = Tokens['desktop-color-ublue-06-'+themeName] || '#4595ff';
 +  return h(NativeLayout,{selectedSection:'amnezia'},
 +    h('div',{'data-unified-vpn':'',style:{'--vpn-active':accent,
-+      '--vpn-divider':dark?'#35383d':'#dadddf'}},
++       '--vpn-divider':dark?'#35383d':'#dadddf','--vpn-surface':dark?'#1c2026':'#f1f4f8','--vpn-selected':dark?'#2b3544':'#fff'}},
 +      h('style',null,`
-+[data-unified-vpn] .vpn-suite-nav{display:flex;gap:4px 18px;flex-wrap:wrap;border-bottom:1px solid var(--vpn-divider);margin:0 0 16px}
-+[data-unified-vpn] .vpn-suite-nav button{font:inherit;color:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:10px 4px;cursor:pointer}
-+[data-unified-vpn] .vpn-suite-nav button[aria-pressed=true]{color:var(--vpn-active);border-color:var(--vpn-active)}
-+[data-unified-vpn] .vpn-suite-nav button:focus-visible{outline:2px solid var(--vpn-active);outline-offset:2px}
++[data-unified-vpn] .vpn-suite-nav{display:flex;gap:4px;flex-wrap:wrap;width:fit-content;max-width:100%;padding:4px;border:1px solid var(--vpn-divider);border-radius:10px;background:var(--vpn-surface);margin:0 0 20px}
++[data-unified-vpn] .vpn-suite-nav button{font:inherit;font-weight:500;color:inherit;background:transparent;border:1px solid transparent;border-radius:6px;min-height:40px;padding:7px 14px;cursor:pointer;text-align:start}
++[data-unified-vpn] .vpn-suite-nav button[aria-pressed=true]{color:inherit;background:var(--vpn-selected);border-color:var(--vpn-divider);box-shadow:inset 3px 0 var(--vpn-active);font-weight:600}
++[data-unified-vpn] .vpn-suite-nav button:focus-visible{outline:2px solid var(--vpn-active);outline-offset:1px}
 +`),
 +      h('nav',{className:'vpn-suite-nav','aria-label':'Разделы VPN Suite'},
 +        VPN_SECTIONS.map(item=>h('button',{key:item.id,type:'button',
