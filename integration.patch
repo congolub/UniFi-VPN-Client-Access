@@ -408,33 +408,14 @@
          STOP.wait(10)
 --- a/ui_adapter.py
 +++ b/ui_adapter.py
-@@ -89,4 +89,4 @@
-     977872: (828193, ('wA', 'd4'), ('react.element',)),
--    997872: (664439, ('A',), ('stateIcon', 'variant')),
--    206725: (60483, ('A',), ('arrowSize', 'onChange', 'placeholder')),
-+    997872: (896348, ('A',), ('stateIcon', 'variant')),
-+    206725: (215216, ('A',), ('arrowSize', 'onChange', 'placeholder')),
-     502129: (561928, ('A',), ('.Link', 'themeName')),
-@@ -100,5 +100,5 @@
-     418905: (541992, ('u',), ('useContext',)),
--    11203: (29191, ('Ay',), ('desktop-color-ublue-06-dark',)),
-+    11203: (252914, ('Ay',), ('desktop-color-ublue-06-dark',)),
-     309130: (526393, ('kc',), ('desktop-spacing-base-02',)),
--    909452: (298291, ('A',), ('speedTestData', 'animationBuffer')),
-+    909452: (793876, ('A',), ('speedTestData', 'animationBuffer')),
-     122109: (297933, ('A',), ('Icon:', 'desktop-color-aqua-06-')),
-@@ -134,3 +134,3 @@
-         validate_contract(index, 135502, ('A',),
--                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'F<8'))
-+                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'W<8'))
-     return bindings
-@@ -241,3 +241,4 @@
+@@ -240,12 +240,14 @@
+     newroute = route[0].replace('/vpn/client', '/vpn/amnezia').replace('page:' + route[1] + ',',
          'page:(0,' + lazy[1] + '.lazy)(()=>'+load+'.then(()=>({default:' + require + '(790001).A}))),')
 -    router = once(router, route[0], route[0] + ',' + newroute)
 +    accessroute = newroute.replace('/vpn/amnezia', '/vpn/client-access').replace('(790001).A}', '(790001).Access}')
 +    router = once(router, route[0], route[0] + ',' + newroute + ',' + accessroute)
      layout = originals['vpn-layout.js'].decode()
-@@ -245,6 +246,7 @@
+     card = unique(r'\(0,(' + IDENT + r')\.jsx\)\((' + IDENT + r')\.A,\{title:\(0,\1\.jsx\)\(' + IDENT + r'\.sA,\{id:"COMMON_SITE_TO_SITE_VPN"\}\)', layout)
      newcard = '(0,'+card[1]+'.jsx)('+card[2]+'.A,{title:"AmneziaWG Client",description:"Подключения AmneziaWG и резервирование.",to:"[site]/settings/vpn/amnezia"}),'
 -    layout = once(layout, card[0], newcard + card[0])
 +    accesscard = newcard.replace('AmneziaWG Client', 'Доступ VPN-клиентов').replace('Подключения AmneziaWG и резервирование.', 'Профили доступа для клиентов WireGuard.').replace('/vpn/amnezia', '/vpn/client-access')
@@ -445,6 +426,7 @@
 +    layout = once(layout, '["server","client","siteToSite"]', '["server","client","siteToSite","amnezia","clientAccess"]')
 +    layout = once(layout, 'siteToSite:"[site]/settings/vpn/site-to-site"', 'siteToSite:"[site]/settings/vpn/site-to-site",amnezia:"[site]/settings/vpn/amnezia",clientAccess:"[site]/settings/vpn/client-access"')
      client = originals['vpn-client.js'].decode()
+     cell = unique(r'children:\(0,(' + IDENT + r')\.jsx\)\((' + IDENT + r')\.sA,\{id:(' + IDENT + r')\.original\.protocol\|\|"COMMON_FALLBACK"\}\)', client)
 --- a/recovery.py
 +++ b/recovery.py
 @@ -26,3 +26,3 @@
