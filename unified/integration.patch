@@ -1,0 +1,833 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -1,4 +1,4 @@
+ "use strict";
+-i.d(t,{A:()=>Panel});
++i.d(t,{A:()=>UnifiedPanel,Access:()=>LegacyAccess,Transit:()=>LegacyTransit});
+ const React=i(602086), h=React.createElement, Redux=i(977872), NativeLayout=i(794612).A;
+ const NativeButton=i(997872).A, NativeInput=i(206725).A, NativeLink=i(502129).A;
+@@ -73,5 +73,5 @@
+ const ago=stamp=>stamp?Math.max(0,Math.floor(Date.now()/1000-stamp))+' с назад':'—';
+ const stateName={active:'Работает',fallback:'Через резерв',error:'Нет соединения',disabled:'Выключено',unbound:'Нет профиля UniFi',pending:'Подключается…',stopping:'Отключается…'};
+-function Panel(){
++function Panel({embedded=false}={}){
+   const dispatch=Redux.wA(), native=Redux.d4(NetworkSelectors.Zl), policies=Redux.d4(TrafficSelectors.iE);
+   const {themeName}=useTheme(), policyPath=usePath(`${Routes.p7}?${Routes.Rp}=${Routes.HJ}`);
+@@ -173,5 +173,5 @@
+   style['--awg-secondary']=color('neutral-08',themeName==='dark'?'#b7bcc2':'#676f79');
+   const list=h('div',{className:'awg-list'},rows.length?h(Statistics,{rows,onOpen:open,theme:themeName,status}):empty);
+-  return h(NativeLayout,{selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
++  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
+     h('div',{className:'awg-top'},h('div',null,h('h2',null,'AmneziaWG Client'),h('p',{className:'awg-muted'},'Подключения AmneziaWG и резервирование')),h('div',{className:'awg-top-actions'},button('Добавить подключение',()=>{setTab('connections');open(null)},'primary',rows.length>=(snapshot?.limit||4)),h('button',{type:'button',className:'awg-gear',title:'Настройки','aria-label':'Настройки AmneziaWG','aria-pressed':tab==='settings',disabled:!!busy,onClick:()=>{setTab(tab==='settings'?'connections':'settings');setForm(null)}},h('svg',{width:20,height:20,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.5,'aria-hidden':true},h('path',{d:'M9.5 3h5l.5 3 2 1.2 2.8-1 2.5 4.3L20 12l.3 2.4 2 2-2.5 4.3-2.8-1-2 1.2-.5 3h-5l-.5-3-2-1.2-2.8 1-2.5-4.3 2-2L4 12l-2.3-1.5 2.5-4.3 2.8 1L9 6z',transform:'translate(2 0) scale(.83)'}),h('circle',{cx:12,cy:12,r:3}))))),
+     tab==='settings'?h('div',{className:'awg-tabs'},h('button',{type:'button',onClick:()=>setTab('connections')},'‹ К подключениям'),h('span',null,'Настройки')):h('div',{className:'awg-tabs',role:'tablist','aria-label':'AmneziaWG'},['connections','events'].map(value=>h('button',{type:'button',role:'tab','aria-selected':tab===value,key:value,onClick:()=>{if(!busy){setTab(value);setForm(null);setConfirm(false)}}},value==='connections'?'Подключения':'События'))),
+@@ -181,2 +181,409 @@
+   ));
+ }
++
++function AccessPanel({embedded=false}={}) {
++  const {themeName} = useTheme();
++  const dark = themeName === 'dark';
++  const token = (name, fallback) => Tokens['desktop-color-' + name + '-' + themeName] || fallback;
++  const style = {
++    '--awg-bg': token('neutral-00', dark ? '#131416' : '#fff'),
++    '--awg-panel': token('neutral-02', dark ? '#202225' : '#f5f6f8'),
++    '--awg-border': token('neutral-03', dark ? '#3a3d41' : '#dadddf'),
++    '--awg-blue': token('ublue-06', dark ? '#579aff' : '#165dcc'),
++    '--awg-red': token('red-06', dark ? '#ff8585' : '#b92424'),
++    '--awg-radius': i(309130).kc,
++    '--awg-secondary': token('neutral-08', dark ? '#b7bcc2' : '#676f79')
++  };
++  const [catalog, setCatalog] = React.useState(null);
++  const [error, setError] = React.useState('');
++  const [serverId, setServerId] = React.useState('');
++  const [backup, setBackup] = React.useState(null);
++  const [busy, setBusy] = React.useState(false);
++  const [pending, setPending] = React.useState(null);
++  const [actionError, setActionError] = React.useState('');
++  const [message, setMessage] = React.useState('');
++  const [confirmRestore, setConfirmRestore] = React.useState(false);
++  const [recipients, setRecipients] = React.useState({});
++  const [edits, setEdits] = React.useState({});
++  const [active, setActive] = React.useState([]);
++  React.useEffect(() => {
++    const controller = new AbortController();
++    fetch('/proxy/network/awg-native/panel/vpn-client-access', {
++      credentials: 'same-origin', cache: 'no-store', signal: controller.signal
++    }).then(response => {
++      if (!response.ok) throw new Error('Не удалось загрузить клиентов WireGuard и правила.');
++      return response.json();
++    }).then(data => {
++      const live = data.activeAssignments || [];
++      const first = live[0];
++      setActive(live);
++      if (first) {
++        setServerId(first.server);
++        setRecipients({[first.server]:{all:first.all, clients:first.clients}});
++      }
++      setBackup(data.backup || null);
++      setPending(data.pending || null);
++      setCatalog(data);
++    }).catch(err => {
++      if (err.name !== 'AbortError') setError(err.message);
++    });
++    return () => controller.abort();
++  }, []);
++  const servers = catalog?.servers || [];
++  const server = servers.find(item => item.id === serverId) || servers[0];
++  const openvpn = server?.protocol === 'openvpn';
++  const target = recipients[server?.id] || {all:false, clients:[]};
++  const allClients = openvpn || target.all;
++  const clients = (catalog?.clients || []).filter(item => item.server_id === server?.id);
++  const updateRecipients = next => setRecipients(previous => ({...previous,[server.id]:next}));
++  const homeNetworks = catalog?.homeNetworks || [];
++  const siteMagicNetworks = catalog?.siteMagicNetworks || [];
++  const rules = catalog?.rules || [];
++  const wans = catalog?.wans || [];
++  const draftKey = server?.id || '';
++  const shared = active.find(row=>row.server === draftKey && row.all);
++  const empty = {home:[], magic:[], rules:[], wan:''};
++  const targets = allClients ? [''] : target.clients;
++  const keyFor = peer => JSON.stringify([draftKey,peer]);
++  const directFor = peer => active.find(row=>row.server===draftKey &&
++    (peer ? !row.all && row.clients.includes(peer) : row.all));
++  const currentFor = peer => edits[keyFor(peer)] || directFor(peer) || (peer ? shared : null) || empty;
++  const rows = targets.map(currentFor);
++  const categories = ['home','magic','rules'];
++  const common = Object.fromEntries(categories.map(category=>
++    [category,(rows[0]?.[category] || []).filter(id=>rows.every(row=>row[category].includes(id)))]));
++  const partial = Object.fromEntries(categories.map(category=>
++    [category,[...new Set(rows.flatMap(row=>row[category]))].filter(id=>!common[category].includes(id))]));
++  const wan = rows.every(row=>row.wan === rows[0]?.wan) ? (rows[0]?.wan || '') : '__mixed__';
++  function setSelection(category, values, item) {
++    const updates = Object.fromEntries(targets.map(peer=>{
++      const previous = currentFor(peer);
++      let next = values;
++      if (item) {
++        const members = new Set(previous[category]);
++        if (item.enabled) members.add(item.id);
++        else members.delete(item.id);
++        next = [...members];
++      }
++      return [keyFor(peer),{...previous,[category]:next}];
++    }));
++    setEdits(previous=>({...previous,...updates}));
++  }
++  const changes = targets.map(peer=>{
++    const {home,magic,rules,wan} = currentFor(peer);
++    return {server:draftKey,all:!peer,clients:peer?[peer]:[],home,magic,rules,wan};
++  });
++  const verified = Boolean(pending && active.length && !Object.keys(edits).length);
++  const canCheck = Boolean(server && !openvpn && backup && targets.length);
++  const scopeStatus = allClients ? (shared ? 'Действует для всех клиентов сервера.' : 'Общий набор для сервера ещё не задан.') :
++    !targets.length ? 'Выберите клиентов слева.' :
++    targets.every(peer=>!directFor(peer) && !shared) ? 'Настройки по умолчанию UniFi.' :
++    targets.length === 1 && !directFor(targets[0]) ? 'Действует общий набор сервера.' :
++    targets.length === 1 ? 'Индивидуальные настройки клиента.' : 'Настройки выбранных клиентов.';
++  async function accessAction(path, body, complete) {
++    setBusy(true);
++    setActionError('');
++    try {
++      const session = await fetch('/proxy/network/awg-native/state', {cache:'no-store'});
++      if (!session.ok) throw new Error('Обновите сессию UniFi.');
++      const response = await fetch('/proxy/network/awg-native/panel/vpn-client-access' + path,{
++        method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':session.headers.get('X-CSRF-Token') || ''},
++        body:JSON.stringify(body)
++      });
++      const result = await response.json();
++      if (!response.ok) throw new Error(result.error || 'Действие не выполнено.');
++      complete(result);
++    } catch (error) {
++      setActionError(error.message);
++    } finally {
++      setBusy(false);
++    }
++  }
++  const createBackup = () => accessAction('/backup',{},result=>{
++    setBackup(result);
++    setMessage('Снимок маршрутов сохранён на шлюзе.');
++  });
++  const restoreBackup = () => accessAction('/restore',{},()=>{
++    window.location.reload();
++  });
++  const testSelection = () => accessAction('',{changes},result=>{
++    setPending(result.pending);
++    setActive(result.pending);
++    setEdits(previous=>{
++      const next = {...previous};
++      targets.forEach(peer=>delete next[keyFor(peer)]);
++      return next;
++    });
++    setMessage('Выбранные правила действуют. Проверьте трафик клиента.');
++  });
++  const applySelection = () => accessAction('/apply',{policies:pending},()=>{
++    setPending(null);
++    setMessage('Правила сохранены на шлюзе для запуска после перезагрузки.');
++  });
++  const audience = !server ? null : h('section',{className:'wg-access-audience','aria-label':'Клиенты VPN'},
++    h('h3',null,'Клиенты VPN'),
++    h('label',{className:'awg-field'},h('span',{className:'awg-label'},'VPN-сервер'),
++      h('select',{value:server.id,onChange:event=>setServerId(event.target.value)},servers.map(item =>
++        h('option',{key:item.id,value:item.id},[item.name,item.protocol==='wireguard'?'WireGuard':'OpenVPN'].filter(Boolean).join(' · '))))),
++    h(AccessOptions,{key:server.id,label:'Клиенты',items:clients.map(item =>
++      ({id:item.id,name:item.name || item.address,detail:item.address})),selected:target.clients,
++      disabled:allClients,onChange:values=>updateRecipients({...target,clients:values})}),
++    h('label',{className:'awg-check'},h('input',{type:'checkbox',checked:allClients,disabled:openvpn,
++      onChange:event=>updateRecipients({...target,all:event.target.checked})}),'Применить ко всем клиентам'),
++    openvpn && h('p',{className:'awg-small'},'Для OpenVPN доступны настройки на весь сервер.'));
++  const editor = !server ? null : h('section',{className:'awg-drawer','aria-label':'Настройки доступа'},
++    h('div',{className:'awg-drawer-head'},h('h3',null,'Настройки доступа')),
++    h('p',{className:'awg-small'},scopeStatus),
++    h(AccessOptions,{key:draftKey+':home',label:'Домашние сети',items:homeNetworks.map(item =>
++      ({id:item.id,name:item.name,detail:item.subnet})),selected:common.home,mixed:partial.home,disabled:!targets.length,
++      onChange:(values,item)=>setSelection('home',values,item)}),
++    h(AccessOptions,{key:draftKey+':magic',label:'Site Magic',items:siteMagicNetworks.map(item =>
++      ({id:item.id,name:item.subnet,detail:item.site})),selected:common.magic,mixed:partial.magic,disabled:!targets.length,
++      onChange:(values,item)=>setSelection('magic',values,item)}),
++    h(AccessOptions,{key:draftKey+':rules',label:'Правила маршрутизации',items:rules.map(item =>
++      ({id:item.id,name:item.name,detail:item.via})),selected:common.rules,mixed:partial.rules,disabled:!targets.length,
++      onChange:(values,item)=>setSelection('rules',values,item)}),
++    h('label',{className:'awg-field'},
++      h('span',{className:'awg-label'},'Остальной интернет'),
++      h('select',{value:wan,disabled:!targets.length,onChange:event=>setSelection('wan',event.target.value),
++        'aria-describedby':'wg-access-wan-help'},
++        wan === '__mixed__' && h('option',{value:'__mixed__',disabled:true},'У клиентов разные WAN'),
++        h('option',{value:''},'По умолчанию UniFi'),
++        wans.map(wan=>h('option',{key:wan.id,value:wan.id},
++          'WAN'+wan.slot+(wan.name && wan.name.toUpperCase()!=='WAN'+wan.slot ? ' · '+wan.name : '')))),
++      h('span',{id:'wg-access-wan-help',className:'awg-small'},
++        'Выход для интернет-трафика без совпадения с выбранными правилами.')),
++    h('div',{className:'wg-access-footer'},
++      h('span',{className:'awg-small'},!backup ? 'Сначала сделайте бэкап.' :
++        verified ? 'Правила действуют. После проверки нажмите «Применить».' :
++        'Нажмите «Проверить правила», чтобы отправить изменения на шлюз.'),
++      h('div',{className:'awg-actions'},
++        h(NativeButton,{type:'button',disabled:busy || !canCheck || Boolean(verified),
++          onClick:testSelection},'Проверить правила'),
++        h(NativeButton,{type:'button',variant:'primary',disabled:busy || !verified,
++          onClick:applySelection},'Применить'))));
++  const extraCss = `
++[data-wg-access][data-awg-panel]{border-color:var(--awg-border)}
++[data-wg-access] .wg-access-backup{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;margin:0 0 16px;border:1px solid var(--awg-border);border-radius:var(--awg-radius);background:var(--awg-panel)}
++[data-wg-access] .wg-access-backup .awg-actions,[data-wg-access] .wg-access-footer .awg-actions{margin:0}
++[data-wg-access] .wg-access-footer{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--awg-border)}
++[data-wg-access] .wg-access-grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(230px,1.32fr);gap:20px;align-items:start}
++[data-wg-access] .awg-field{display:block;margin-bottom:16px}
++[data-wg-access] .awg-label{color:var(--awg-secondary);opacity:1}
++[data-wg-access] .wg-access-rules{margin:0;border:1px solid var(--awg-border);border-radius:5px;background:var(--awg-bg)}
++[data-wg-access] .wg-access-rules summary{list-style:none;opacity:1;padding:8px 10px;display:flex;justify-content:space-between;gap:10px;align-items:center}
++[data-wg-access] .wg-access-rules summary::-webkit-details-marker{display:none}
++[data-wg-access] .wg-access-rules summary::after{content:'';border:solid var(--awg-secondary);border-width:0 1px 1px 0;padding:3px;transform:rotate(45deg) translateY(-2px)}
++[data-wg-access] .wg-access-rules[open] summary::after{transform:rotate(225deg) translateY(-2px)}
++[data-wg-access] .wg-access-rules[aria-disabled=true]{opacity:.55}
++[data-wg-access] .wg-access-rules[aria-disabled=true] summary{cursor:default}
++[data-wg-access] .wg-access-content{border-top:1px solid var(--awg-border);padding:10px;background:var(--awg-panel);border-radius:0 0 4px 4px}
++[data-wg-access] .wg-access-rule{margin:0;padding:7px 0;min-width:0}
++[data-wg-access] .wg-access-rule input{flex:none}
++[data-wg-access] .wg-access-items{max-height:220px;overflow:auto;margin-top:6px}
++[data-wg-access] .wg-access-select-all{display:flex;flex-wrap:wrap;gap:8px 12px}
++[data-wg-access] .wg-access-field-head{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;align-items:baseline;margin-bottom:6px}
++[data-wg-access] .wg-access-field-head .awg-label{margin:0}
++[data-wg-access] .wg-access-rule span:last-child{margin-left:auto;text-align:right}
++[data-wg-access] .awg-notice{margin-bottom:20px}
++@container (max-width:520px){[data-wg-access] .wg-access-grid{grid-template-columns:1fr}[data-wg-access] .awg-drawer{border-left:0;padding-left:0;border-top:1px solid var(--awg-border);padding-top:14px}}
++[data-wg-access]{container-type:inline-size}
++`;
++  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'clientAccess'},h('div',{'data-awg-panel':'','data-wg-access':'',style},h('style',null,CSS+extraCss),
++    h('div',{className:'awg-top'},h('div',null,h('h2',null,'Доступ VPN-клиентов'),
++      h('p',{className:'awg-muted'},server ? [server.name,server.subnet].filter(Boolean).join(' · ') : 'VPN-серверы UniFi'))),
++    h('p',{className:'awg-notice'},'WireGuard IPv4. Проверка включает правила. «Применить» сохраняет их после перезагрузки.'),
++    h('section',{className:'wg-access-backup','aria-label':'Резервная копия маршрутов'},
++      h('div',null,h('strong',null,'Резервная копия маршрутов'),
++        h('p',{className:'awg-small'},backup ? 'Создана в '+new Date(backup.created).toLocaleString() : 'Точка восстановления ещё не создана.')),
++      h('div',{className:'awg-actions'},
++        h(NativeButton,{type:'button',disabled:busy || !backup,onClick:()=>setConfirmRestore(true)},'Восстановить'),
++        h(NativeButton,{type:'button',disabled:busy || !catalog || Boolean(pending),
++          onClick:createBackup},'Сделать бэкап'))),
++    confirmRestore && h('div',{className:'awg-notice'},
++      'Вернуть правила, которые действовали на момент создания копии?',
++      h('div',{className:'awg-actions'},
++        h(NativeButton,{type:'button',onClick:()=>setConfirmRestore(false)},'Отмена'),
++        h(NativeButton,{type:'button',variant:'primary',disabled:busy,onClick:restoreBackup},'Восстановить из копии'))),
++    actionError && h('p',{className:'awg-error',role:'alert'},actionError),
++    message && h('p',{className:'awg-small',role:'status'},message),
++    error ? h('div',{className:'awg-error',role:'alert'},error)
++      : !catalog ? h('p',null,'Загрузка…')
++      : !server ? h('p',null,'Нет включённых серверов WireGuard или OpenVPN.')
++      : h('div',{className:'wg-access-grid'},audience,editor)));
++}
++
++function AccessOptions({label,items,selected,mixed=[],onChange,disabled=false}) {
++  const [search,setSearch] = React.useState('');
++  const chosen = new Set(selected);
++  const available = new Set(items.map(item=>item.id));
++  const count = items.filter(item=>chosen.has(item.id)).length;
++  const unavailable = selected.length - count;
++  const partial = new Set(mixed);
++  const summary = 'Выбрано '+count+' из '+items.length+(mixed.length ? ' · У части '+mixed.length : '');
++  const clear = ()=>onChange([]);
++  const visible = items.filter(item =>
++    (item.name + ' ' + (item.detail || '')).toLowerCase().includes(search.trim().toLowerCase()));
++  function toggle(id,enabled) {
++    const next = new Set(selected);
++    if (enabled) next.add(id); else next.delete(id);
++    onChange([...next],{id,enabled});
++  }
++  return h('div',{className:'awg-field'},
++    h('div',{className:'wg-access-field-head'},
++      h('span',{className:'awg-label'},label),
++      !disabled && h('div',{className:'wg-access-select-all'},
++        h('button',{type:'button',className:'awg-file','aria-label':label+'. Выбрать все',
++          disabled:count === items.length,
++          onClick:()=>onChange([...new Set([...selected,...available])])},'Выбрать все'),
++        h('button',{type:'button',className:'awg-file','aria-label':label+'. Снять все',
++          disabled:!selected.length && !mixed.length,onClick:clear},'Снять все'))),
++    unavailable > 0 && h('p',{className:'awg-small'},'Недоступно в UniFi: '+unavailable),
++    h('details',{className:'wg-access-rules','aria-disabled':disabled,open:disabled?false:undefined},
++      h('summary',{'aria-label':label+'. '+(disabled && label === 'Клиенты'?'Все клиенты':summary),
++        'aria-disabled':disabled,tabIndex:disabled?-1:undefined,onClick:disabled?event=>event.preventDefault():undefined},
++        disabled && label === 'Клиенты' ? 'Все клиенты' : summary),
++      disabled ? null : !items.length ? h('p',{className:'awg-small wg-access-content'},'Список пуст') : h('div',{className:'wg-access-content'},
++        h(NativeInput,{label:'Поиск',variant:'secondary',width:'100%',value:search,
++          onChange:event=>setSearch(event?.target ? event.target.value : String(event))}),
++        h('div',{className:'wg-access-items'},visible.length ? visible.map(item =>
++          h('label',{className:'awg-check wg-access-rule',key:item.id},
++            h('input',{type:'checkbox',checked:chosen.has(item.id),
++              'aria-checked':partial.has(item.id)?'mixed':chosen.has(item.id),
++              ref:node=>{if(node) node.indeterminate=partial.has(item.id);},
++              onChange:event=>toggle(item.id,event.target.checked)}),
++            h('span',null,item.name || item.detail),h('span',{className:'awg-muted'},item.detail || '')))
++          : h('p',{className:'awg-small'},'Совпадений нет')))));
++}
++
++function TransitPanel({embedded=false}={}) {
++  const {themeName} = useTheme();
++  const dark = themeName === 'dark';
++  const token = (name, fallback) => Tokens['desktop-color-' + name + '-' + themeName] || fallback;
++  const style = {
++    '--awg-bg': token('neutral-00', dark ? '#131416' : '#fff'),
++    '--awg-panel': token('neutral-02', dark ? '#202225' : '#f5f6f8'),
++    '--awg-border': token('neutral-03', dark ? '#3a3d41' : '#dadddf'),
++    '--awg-blue': token('ublue-06', '#4595ff'),
++    '--awg-red': token('red-06', '#e36767')
++  };
++  const [catalog, setCatalog] = React.useState(null);
++  const [error, setError] = React.useState('');
++  const [siteId, setSiteId] = React.useState('');
++  const [source, setSource] = React.useState('');
++  const [exit, setExit] = React.useState('');
++  const [busy, setBusy] = React.useState(false);
++  const [message, setMessage] = React.useState('');
++  React.useEffect(() => {
++    const controller = new AbortController();
++    fetch('/proxy/network/awg-native/panel/site-magic-transit', {
++      credentials:'same-origin', cache:'no-store', signal:controller.signal
++    }).then(response => {
++      if (!response.ok) throw new Error('Не удалось загрузить настройки шлюза.');
++      return response.json();
++    }).then(setCatalog).catch(error => {
++      if (error.name !== 'AbortError') setError(error.message);
++    });
++    return () => controller.abort();
++  }, []);
++  const networks = catalog?.siteMagicNetworks || [];
++  const sites = new Map(networks.map(row=>[row.site_id,row.site || row.subnet]));
++  const subnets = networks.filter(row=>row.site_id === siteId);
++  const exits = [
++    ...(catalog?.wans || []).map(row=>({id:'wan:'+row.id,label:'WAN'+row.slot+' · '+row.name})),
++    ...(catalog?.vpnExits || []).map(row=>({id:'vpn:'+row.id,label:'VPN · '+row.name,available:Boolean(row.routing_table)}))
++  ];
++  const saved = catalog?.transitRules || [];
++  const selectedRule = saved.find(row=>row.site===siteId && row.source===source);
++  function chooseSource(value) {
++    setSource(value);
++    setExit(saved.find(row=>row.site===siteId && row.source===value)?.exit || '');
++    setMessage('');
++  }
++  async function act(remove=false) {
++    setBusy(true);
++    setError('');
++    setMessage('');
++    try {
++      const session = await fetch('/proxy/network/awg-native/state',{cache:'no-store'});
++      if (!session.ok) throw new Error('Обновите сессию UniFi.');
++      const response = await fetch('/proxy/network/awg-native/panel/site-magic-transit'+(remove?'/remove':''),{
++        method:'POST',
++        headers:{'Content-Type':'application/json','X-CSRF-Token':session.headers.get('X-CSRF-Token') || ''},
++        body:JSON.stringify({site:siteId,source,exit})
++      });
++      const data = await response.json();
++      if (!response.ok) throw new Error(data.error || 'Не удалось сохранить правило.');
++      setCatalog(current=>({...current,transitRules:data.rules}));
++      setMessage(remove?'Правило удалено.':'Правило сохранено и действует.');
++    } catch (error) {
++      setError(error.message);
++    } finally {
++      setBusy(false);
++    }
++  }
++  function field(label, value, choices, onChange, disabled) {
++    return h('label',{className:'awg-field',style:{display:'grid',gap:6}},
++      h('span',{className:'awg-label'},label),
++      h('select',{value,disabled,onChange:event=>onChange(event.target.value)},
++        h('option',{value:'',disabled:true},'Выберите…'),
++        choices.map(([id,label,unavailable])=>h('option',{key:id,value:id,disabled:unavailable},label))));
++  }
++  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'siteMagicTransit'},
++    h('div',{'data-awg-panel':'',style},h('style',null,CSS),
++      h('div',{className:'awg-top'},h('div',null,h('h2',null,'Транзит Site Magic'),
++        h('p',{className:'awg-muted'},'Выход в интернет для трафика с удалённых шлюзов.'))),
++      h('p',{className:'awg-notice'},'Правило применяется только к интернет-трафику, который уже направлен сюда через Site Magic. Доступ к локальным подсетям и сетям других шлюзов Site Magic идёт по обычным маршрутам.'),
++      error && h('p',{className:'awg-error',role:'alert'},error),
++      message && h('p',{className:'awg-small',role:'status'},message),
++      !catalog ? h('p',null,'Загрузка…') :
++      !sites.size ? h('p',null,'Нет удалённых подсетей Site Magic.') :
++      h('section',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))',gap:16}},
++        field('Удалённый шлюз',siteId,[...sites],id=>{setSiteId(id);setSource('');setExit('');setMessage('');},busy),
++        field('Подсеть-источник',source,subnets.length ? [
++          ['all-subnets','Выбрать все ('+subnets.length+')'],
++          ...subnets.map(row=>[row.id,row.subnet])
++        ] : [],chooseSource,busy || !subnets.length),
++        field('Выход на этом шлюзе',exit,exits.map(row=>[row.id,row.label+(row.available===false?' · недоступен отдельно':''),row.available===false]),setExit,busy || !exits.length)),
++      h('div',{className:'awg-actions'},
++        selectedRule && h(NativeButton,{type:'button',disabled:busy,onClick:()=>act(true)},'Удалить правило'),
++        h(NativeButton,{type:'button',variant:'primary',disabled:busy || !siteId || !source || !exit,
++          onClick:()=>act()},'Применить')),
++      saved.length > 0 && h('section',{style:{marginTop:18}},
++        h('h3',null,'Сохранённые правила'),
++        h('ul',null,saved.map(row=>h('li',{key:row.site+'/'+row.source},
++          [sites.get(row.site) || 'Шлюз недоступен',
++           row.source==='all-subnets'?'Все подсети':networks.find(item=>item.id===row.source)?.subnet || 'Подсеть недоступна',
++           exits.find(item=>item.id===row.exit)?.label || 'Выход недоступен'].join(' · ')))))));
++
++}
++
++
++function LegacyAccess() { return h(UnifiedPanel,{initial:'access'}); }
++function LegacyTransit() { return h(UnifiedPanel,{initial:'transit'}); }
++
++const VPN_SECTIONS = [
++  {id:'awg',label:'AmneziaWG',page:Panel},
++  {id:'access',label:'Доступ VPN-клиентов',page:AccessPanel},
++  {id:'transit',label:'Транзит Site Magic',page:TransitPanel}
++];
++
++function UnifiedPanel({initial='awg'}) {
++  const [selected,setSelected] = React.useState(initial);
++  const {themeName} = useTheme();
++  const dark = themeName==='dark';
++  const accent = Tokens['desktop-color-ublue-06-'+themeName] || '#4595ff';
++  return h(NativeLayout,{selectedSection:'amnezia'},
++    h('div',{'data-unified-vpn':'',style:{'--vpn-active':accent,
++      '--vpn-divider':dark?'#35383d':'#dadddf'}},
++      h('style',null,`
++[data-unified-vpn] .vpn-suite-nav{display:flex;gap:4px 18px;flex-wrap:wrap;border-bottom:1px solid var(--vpn-divider);margin:0 0 16px}
++[data-unified-vpn] .vpn-suite-nav button{font:inherit;color:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:10px 4px;cursor:pointer}
++[data-unified-vpn] .vpn-suite-nav button[aria-pressed=true]{color:var(--vpn-active);border-color:var(--vpn-active)}
++[data-unified-vpn] .vpn-suite-nav button:focus-visible{outline:2px solid var(--vpn-active);outline-offset:2px}
++`),
++      h('nav',{className:'vpn-suite-nav','aria-label':'Разделы VPN Suite'},
++        VPN_SECTIONS.map(item=>h('button',{key:item.id,type:'button',
++          'aria-pressed':selected===item.id,onClick:()=>setSelected(item.id)},item.label))),
++      h(VPN_SECTIONS.find(item=>item.id===selected).page,{embedded:true})));
++}
+--- a/panel_service.py
++++ b/panel_service.py
+@@ -13,4 +13,5 @@
+ import signal
+ import socketserver
++import subprocess
+ import threading
+ import time
+@@ -29,4 +30,78 @@
+ TELEMETRY = None
+ LAST_ERROR = ''
++
++
++def vpn_client_access_catalog():
++    query = '''
++        SELECT json_build_object(
++            'servers', (SELECT coalesce(json_agg(server ORDER BY server.name, server.id), '[]')
++                FROM (
++                    SELECT n.id, n.name,
++                           CASE WHEN n.vpn_type = 'wireguard-server' THEN 'wireguard' ELSE 'openvpn' END AS protocol,
++                           network(nullif(n.ip_subnet::text, '')::inet)::text AS subnet
++                    FROM config.network_conf n
++                    WHERE n.purpose = 'remote-user-vpn' AND n.enabled
++                      AND n.vpn_type IN ('wireguard-server', 'openvpn-server', 'openvpn')
++                ) server),
++            'clients', (SELECT coalesce(json_agg(client ORDER BY client.name, client.address), '[]')
++                FROM (
++                    SELECT u.id, u.name, host(u.interface_ip::inet) AS address, n.id AS server_id
++                    FROM config.wireguard_user u
++                    JOIN config.network_conf n ON n.id::text = u.network_id::text
++                    WHERE n.vpn_type = 'wireguard-server'
++                      AND n.enabled
++                      AND family(u.interface_ip::inet) = 4
++                      AND u.interface_ip::inet <<= network(nullif(n.ip_subnet::text, '')::inet)
++                ) client),
++            'homeNetworks', (SELECT coalesce(json_agg(local_net ORDER BY local_net.name, local_net.subnet), '[]')
++                FROM (
++                    SELECT n.id, n.name, network(n.ip_subnet::inet)::text AS subnet
++                    FROM config.network_conf n
++                    WHERE n.enabled AND n.purpose IN ('corporate', 'guest')
++                      AND family(nullif(n.ip_subnet::text, '')::inet) = 4
++                ) local_net),
++            'siteMagicNetworks', (SELECT coalesce(json_agg(remote_net ORDER BY remote_net.site, remote_net.subnet), '[]')
++                FROM (
++                    SELECT DISTINCT n.id::text || ':' || network(subnet.value::inet)::text AS id,
++                           n.id AS site_id, n.name AS site, network(subnet.value::inet)::text AS subnet
++                    FROM config.network_conf n
++                    CROSS JOIN LATERAL jsonb_array_elements_text(
++                        CASE WHEN jsonb_typeof(n.dynamic_part->'remote_vpn_subnets') = 'array'
++                             THEN n.dynamic_part->'remote_vpn_subnets' ELSE '[]'::jsonb END
++                    ) subnet(value)
++                    WHERE n.enabled AND n.vpn_type = 'sdwan-mesh-tunnel'
++                      AND family(subnet.value::inet) = 4
++                ) remote_net),
++            'wans', (SELECT coalesce(json_agg(wan ORDER BY wan.slot, wan.id), '[]')
++                FROM (
++                    SELECT n.id, n.name, n.dynamic_part->>'routing_table_id' AS routing_table,
++                           CASE upper(n.wan_network_group)
++                               WHEN 'WAN' THEN 1
++                               ELSE substring(upper(n.wan_network_group) FROM 4)::numeric
++                           END AS slot
++                    FROM config.network_conf n
++                    WHERE n.enabled AND n.purpose = 'wan'
++                      AND upper(n.wan_network_group) ~ '^WAN[0-9]*$'
++                ) wan),
++            'vpnExits', (SELECT coalesce(json_agg(json_build_object('id', n.id, 'name', n.name,
++                                                   'routing_table', n.dynamic_part->>'routing_table_id')
++                                                ORDER BY n.name, n.id), '[]')
++                         FROM config.network_conf n WHERE n.enabled AND n.purpose = 'vpn-client'),
++            'rules', (SELECT coalesce(json_agg(rule ORDER BY rule.name, rule.id), '[]')
++                FROM (
++                    SELECT r.id, trim(r.description) AS name, n.name AS via
++                    FROM config.traffic_route r
++                    JOIN config.network_conf n ON n.id::text = r.network_id::text
++                    WHERE r.enabled AND nullif(trim(r.description), '') IS NOT NULL
++                ) rule)
++        );
++    '''
++    result = subprocess.run(
++        ['/usr/sbin/runuser', '-u', 'postgres', '--', '/usr/bin/psql',
++         '-XAt', '-p', '5434', '-d', 'unifi-network', '-v', 'ON_ERROR_STOP=1', '-c', query],
++        cwd='/', text=True, capture_output=True, check=True, timeout=4,
++        env={**os.environ, 'PGOPTIONS': '-c default_transaction_read_only=on -c statement_timeout=3000'},
++    )
++    return json.loads(result.stdout)
+ 
+ 
+@@ -93,4 +168,18 @@
+         if not self.authorized():
+             return self.reply({'error': 'Нужна сессия администратора UniFi'}, 403)
++        if self.path == '/vpn-client-access':
++            try:
++                from vpn_access_pilot import BACKUP, PENDING, live_assignments, read_json
++                catalog = vpn_client_access_catalog()
++                backup = {'created': json.loads(BACKUP.read_text())['created']} if BACKUP.exists() else None
++                return self.reply({**catalog, 'activeAssignments': live_assignments(catalog), 'backup': backup, 'pending': read_json(PENDING)})
++            except (OSError, subprocess.SubprocessError, ValueError):
++                return self.reply({'error': 'Не удалось прочитать клиентов WireGuard и правила UniFi'}, 503)
++        if self.path == '/site-magic-transit':
++            try:
++                from site_magic_transit import settings
++                return self.reply({**vpn_client_access_catalog(), 'transitRules': settings()})
++            except (OSError, subprocess.SubprocessError, ValueError):
++                return self.reply({'error': 'Не удалось загрузить настройки транзита'}, 503)
+         if self.path == '/metrics':
+             return self.reply(TELEMETRY.public())
+@@ -103,4 +192,42 @@
+         if not self.authorized(True):
+             return self.reply({'error': 'Нужна сессия администратора и действующий CSRF-токен'}, 403)
++        transit_actions = {'/site-magic-transit': 'save', '/site-magic-transit/remove': 'remove'}
++        if self.path in transit_actions:
++            try:
++                payload = self.body()
++                result = subprocess.run(
++                    ['/usr/bin/python3', str(ROOT / 'site_magic_transit.py'), transit_actions[self.path]],
++                    input=json.dumps(payload), capture_output=True, text=True, timeout=12,
++                )
++                if result.returncode:
++                    return self.reply({'error': result.stderr.strip()[:280] or 'Правило не сохранено'}, 409)
++                return self.reply(json.loads(result.stdout))
++            except ValueError as error:
++                return self.reply({'error': str(error)}, 400)
++            except (OSError, subprocess.SubprocessError):
++                return self.reply({'error': 'Не удалось обработать правило транзита'}, 503)
++        access_actions = {
++            '/vpn-client-access': ('trial',),
++            '/vpn-client-access/apply': ('apply',),
++            '/vpn-client-access/backup': ('backup',),
++            '/vpn-client-access/restore': ('restore',),
++        }
++        if self.path in access_actions:
++            try:
++                data = self.body()
++                action = access_actions[self.path]
++                outcome = subprocess.run(
++                    ['/usr/bin/python3', str(ROOT / 'vpn_access_pilot.py'), *action],
++                    input=json.dumps(data), capture_output=True, text=True, timeout=9,
++                )
++                if outcome.returncode:
++                    return self.reply({'error': outcome.stderr.strip()[:300] or 'Проверка не запустилась'}, 409)
++                if action[0] in ('backup', 'trial'):
++                    return self.reply(json.loads(outcome.stdout))
++                return self.reply({'ok': True})
++            except ValueError as error:
++                return self.reply({'error': str(error)}, 400)
++            except (OSError, subprocess.SubprocessError):
++                return self.reply({'error': 'Не удалось запустить тест. Правила автоматически снимаются.'}, 503)
+         if self.path != '/configure':
+             return self.reply({'error': 'Not found'}, 404)
+@@ -264,4 +391,14 @@
+         except Exception:
+             LAST_ERROR = 'Внешний доступ не запущен. Проверьте порт, сертификат и настройки.'
++        try:
++            subprocess.run(['/usr/bin/python3', str(ROOT / 'vpn_access_pilot.py'), 'reconcile'],
++                           check=True, timeout=9)
++        except (OSError, subprocess.SubprocessError):
++            pass
++        try:
++            subprocess.run(['/usr/bin/python3', str(ROOT / 'site_magic_transit.py'), 'reconcile'],
++                           check=True, timeout=12)
++        except (OSError, subprocess.SubprocessError):
++            pass
+         STOP.wait(10)
+ 
+--- a/ui_adapter.py
++++ b/ui_adapter.py
+@@ -49,5 +49,5 @@
+     s = once(s, anchor, anchor + '{id:"amnezia",path:"amnezia",component:i(790001).A},')
+     anchor = '(0,s.jsx)(g.A,{title:(0,s.jsx)(p.sA,{id:"COMMON_SITE_TO_SITE_VPN"})'
+-    card = '(0,s.jsx)(g.A,{title:"AmneziaWG Client",description:"Подключения AmneziaWG и резервирование.",to:o.replace(/client$/, "amnezia"),isSelected:"amnezia"===t,connector:"amnezia"===t?(0,s.jsx)(M.A,{}):null}),'
++    card = '(0,s.jsx)(g.A,{title:"VPN Suite",description:"AmneziaWG, доступ VPN-клиентов и транзит Site Magic.",to:o.replace(/client$/, "amnezia"),isSelected:"amnezia"===t,connector:"amnezia"===t?(0,s.jsx)(M.A,{}):null}),'
+     s = once(s, anchor, card + anchor)
+     anchor = 'renderCell:({protocol:e,enabled:t})=>(0,n.jsx)(o.A,{color:t?"inherit":"disabled",children:(0,n.jsx)(l.sA,{id:e||"COMMON_FALLBACK"})})'
+@@ -88,6 +88,6 @@
+     602086: (902503, (), ('exports=',)),
+     977872: (828193, ('wA', 'd4'), ('react.element',)),
+-    997872: (664439, ('A',), ('stateIcon', 'variant')),
+-    206725: (60483, ('A',), ('arrowSize', 'onChange', 'placeholder')),
++    997872: (896348, ('A',), ('stateIcon', 'variant')),
++    206725: (215216, ('A',), ('arrowSize', 'onChange', 'placeholder')),
+     502129: (561928, ('A',), ('.Link', 'themeName')),
+     553732: (974983, ('Sk', 'VS', 'ux', 'wR'), ('idField:', 'remove_references=true')),
+@@ -99,7 +99,7 @@
+     43506: (834967, ('A', 'N'), ('URLSearchParams', 'useCallback', 'split("/")')),
+     418905: (541992, ('u',), ('useContext',)),
+-    11203: (29191, ('Ay',), ('desktop-color-ublue-06-dark',)),
++    11203: (252914, ('Ay',), ('desktop-color-ublue-06-dark',)),
+     309130: (526393, ('kc',), ('desktop-spacing-base-02',)),
+-    909452: (298291, ('A',), ('speedTestData', 'animationBuffer')),
++    909452: (793876, ('A',), ('speedTestData', 'animationBuffer')),
+     122109: (297933, ('A',), ('Icon:', 'desktop-color-aqua-06-')),
+     964978: (556222, ('A',), ('Icon:', 'desktop-color-purple-06-')),
+@@ -133,5 +133,5 @@
+         # exporting Ch. Refuse a changed limit instead of silently guessing.
+         validate_contract(index, 135502, ('A',),
+-                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'F<8'))
++                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'W<8'))
+     return bindings
+ 
+@@ -240,10 +240,11 @@
+     newroute = route[0].replace('/vpn/client', '/vpn/amnezia').replace('page:' + route[1] + ',',
+         'page:(0,' + lazy[1] + '.lazy)(()=>'+load+'.then(()=>({default:' + require + '(790001).A}))),')
+-    router = once(router, route[0], route[0] + ',' + newroute)
++    accessroute = newroute.replace('/vpn/amnezia', '/vpn/client-access').replace('(790001).A}', '(790001).Access}')
++    transitroute = accessroute.replace('/vpn/client-access', '/vpn/site-magic-transit').replace('(790001).Access}', '(790001).Transit}')
++    router = once(router, route[0], route[0] + ',' + newroute + ',' + accessroute + ',' + transitroute)
+     layout = originals['vpn-layout.js'].decode()
+     card = unique(r'\(0,(' + IDENT + r')\.jsx\)\((' + IDENT + r')\.A,\{title:\(0,\1\.jsx\)\(' + IDENT + r'\.sA,\{id:"COMMON_SITE_TO_SITE_VPN"\}\)', layout)
+-    newcard = '(0,'+card[1]+'.jsx)('+card[2]+'.A,{title:"AmneziaWG Client",description:"Подключения AmneziaWG и резервирование.",to:"[site]/settings/vpn/amnezia"}),'
++    newcard = '(0,'+card[1]+'.jsx)('+card[2]+'.A,{title:"VPN Suite",description:"AmneziaWG, доступ VPN-клиентов и транзит Site Magic.",to:"[site]/settings/vpn/amnezia"}),'
+     layout = once(layout, card[0], newcard + card[0])
+-    # Keep the section selection and spacing aligned with the native sidebar.
+     layout = once(layout, '["server","client","siteToSite"]', '["server","client","siteToSite","amnezia"]')
+     layout = once(layout, 'siteToSite:"[site]/settings/vpn/site-to-site"', 'siteToSite:"[site]/settings/vpn/site-to-site",amnezia:"[site]/settings/vpn/amnezia"')
+--- a/config_parser.py
++++ b/config_parser.py
+@@ -14,4 +14,6 @@
+         if current is None or '=' not in line:raise ValueError('Неверный формат конфигурации')
+         k,v=map(str.strip,line.split('=',1)); allowed=IFIELDS if current=='[Interface]' else PFIELDS
++        if current == '[Interface]' and k in ('i1', 'i2', 'i3', 'i4', 'i5'):
++            k = k.upper()
+         if k not in allowed:raise ValueError('Неподдерживаемый параметр: '+k[:40])
+         if k in sections[current]:raise ValueError('Повторяющийся параметр: '+k)
+--- a/service.py
++++ b/service.py
+@@ -27,4 +27,6 @@
+ WAKE = threading.Event()
+ MUTATION = threading.RLock()
++WAN1_RETRY_SECONDS = 300
++WAN_FAILURE_THRESHOLD = 2
+ 
+ 
+@@ -34,4 +36,25 @@
+         raise RuntimeError('Не удалось выполнить ' + Path(args[0]).name)
+     return result.stdout
++
++
++def wan_target(wan):
++    from panel_service import vpn_client_access_catalog
++
++    wan_rows = [row for row in vpn_client_access_catalog()['wans'] if row['slot'] == wan]
++    if len(wan_rows) != 1 or not str(wan_rows[0].get('routing_table')).isdecimal():
++        raise ValueError(f'Не найдена таблица WAN{wan}')
++    table_number = str(wan_rows[0]['routing_table'])
++    rules = json.loads(run('ip', '-j', '-4', 'rule', 'show'))
++    matches = [row for row in rules if row.get('fwmark')
++               and str(row.get('table', '')).split('.')[0] == table_number]
++    if len(matches) != 1:
++        raise ValueError(f'Не найден маршрут WAN{wan} для AmneziaWG')
++    match, = matches
++    mark = match['fwmark']
++    table = str(match['table'])
++    if '.' not in table:
++        raise ValueError(f'Не найден интерфейс WAN{wan} для AmneziaWG')
++    return mark, table.split('.', 1)[1]
++
+ 
+ 
+@@ -104,4 +127,6 @@
+         self.generation = 0
+         self.next_probe = 0
++        self.wan = 1
++        self.retry_wan1_at = 0
+         self.connecting = False
+ 
+@@ -184,5 +209,6 @@
+         self.latency = 0
+ 
+-    def start(self, text):
++    def start(self, text, wan=1):
++        mark, _ = wan_target(wan)
+         address, engine = parse(text)
+         if ipaddress.ip_interface(address).ip in ipaddress.ip_network('10.254.240.0/24'):
+@@ -200,4 +226,6 @@
+             time.sleep(.1)
+         run(AWG, 'setconf', self.out, str(self.path / 'engine.conf'))
++        run(AWG, 'set', self.out, 'fwmark', mark)
++        self.wan = wan
+         run('ip', 'link', 'set', self.out, 'netns', NS)
+         ns('ip', 'addr', 'replace', str(ipaddress.ip_interface(address).ip) + '/32', 'dev', self.out, 'noprefixroute')
+@@ -209,8 +237,17 @@
+ 
+     def probe(self):
+-        output = ns('curl', '-4', '--interface', self.out, '--connect-timeout', '4', '--max-time', '7', '--fail', '--silent',
+-                    '--write-out', '\nawg_time=%{time_starttransfer}', 'https://1.1.1.1/cdn-cgi/trace', timeout=9)
+-        values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+-        ip = str(ipaddress.ip_address(values['ip']))
++        for address in ('1.1.1.1', '1.0.0.1'):
++            try:
++                output = ns('curl', '-4', '--interface', self.out, '--noproxy', '*',
++                            '--connect-timeout', '4', '--max-time', '7', '--fail', '--silent',
++                            '--write-out', '\nawg_time=%{time_starttransfer}',
++                            f'https://{address}/cdn-cgi/trace', timeout=9)
++                values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
++                ip = str(ipaddress.ip_address(values['ip']))
++                break
++            except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError):
++                continue
++        else:
++            raise RuntimeError('AWG: ни один HTTPS-адрес проверки не ответил')
+         handshake = max([int(line.split()[1]) for line in run(AWG, 'show', self.out, 'latest-handshakes').splitlines()] or [0])
+         if not handshake:
+@@ -220,4 +257,18 @@
+         return {'ip': ip, 'handshake': handshake, 'latency': round(float(values.get('awg_time', 0)) * 1000),
+                 'received': sum(int(x[1]) for x in counters), 'sent': sum(int(x[2]) for x in counters)}
++
++    def probe_with_wan_status(self):
++        result = self.probe()
++        wan1_ready = False
++        if self.wan == 2 and time.monotonic() >= self.retry_wan1_at:
++            try:
++                mark, interface = wan_target(1)
++                wan1_ready = subprocess.run(
++                    ['ping', '-n', '-c', '1', '-W', '2', '-I', interface, '-m', str(int(mark, 16)), '1.1.1.1'],
++                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
++                ).returncode == 0
++            except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
++                pass
++        return result, wan1_ready
+ 
+     def set_result(self, result):
+@@ -258,5 +309,5 @@
+         return {**{k: self.meta.get(k) for k in ('name', 'filename', 'backup', 'auto_return', 'network_id')},
+                 'id': self.id, 'enabled': self.enabled, 'bound': self.bound, 'phase': self.phase,
+-                'healthy': self.healthy, 'active_exit': self.active_exit, 'checked': self.checked,
++                'healthy': self.healthy, 'wan': self.wan, 'active_exit': self.active_exit, 'checked': self.checked,
+                 'last_handshake': self.handshake, 'ip': self.ip, 'latency': self.latency,
+                 'received': self.received, 'sent': self.sent, 'message': self.message}
+@@ -333,10 +384,23 @@
+             if self.items.get(ident) is not connection or not connection.enabled or connection.generation != generation:
+                 continue
+-            try:
+-                connection.set_result(future.result())
++            wan1_ready = False
++            try:
++                result, wan1_ready = future.result()
++                connection.set_result(result)
+                 connection.message = ''
+             except Exception:
+                 connection.set_result(None)
+             connection.next_probe = time.monotonic() + 10
++            if connection.failures >= WAN_FAILURE_THRESHOLD or wan1_ready:
++                target = 2 if connection.wan == 1 else 1
++                try:
++                    text = (connection.path / 'active.conf').read_text()
++                    connection.start(text, target)
++                    if target == 2:
++                        connection.retry_wan1_at = time.monotonic() + WAN1_RETRY_SECONDS
++                    self.event(connection, f'Проверка туннеля через WAN{target}')
++                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
++                    connection.retry_wan1_at = time.monotonic() + WAN1_RETRY_SECONDS
++                    connection.message = f'Не удалось запустить туннель через WAN{target}'
+ 
+     def tick(self):
+@@ -376,5 +440,5 @@
+         for connection in pending:
+             if connection.id not in self.probes and time.monotonic() >= connection.next_probe:
+-                self.probes[connection.id] = (self.pool.submit(connection.probe), connection, connection.generation)
++                self.probes[connection.id] = (self.pool.submit(connection.probe_with_wan_status), connection, connection.generation)
+         for connection in self.items.values():
+             if time.monotonic() >= connection.preparing_until:
+@@ -429,6 +493,12 @@
+             c.preparing_until = time.monotonic() + 180
+             c.route('')
+-            c.start(text)
+-            c.set_result(c.probe())
++            try:
++                c.start(text)
++                result = c.probe()
++            except (RuntimeError, ValueError, subprocess.TimeoutExpired):
++                c.start(text, 2)
++                result = c.probe()
++                c.retry_wan1_at = time.monotonic() + WAN1_RETRY_SECONDS
++            c.set_result(result)
+             if old:
+                 save(c.path / 'previous.conf', old)
+@@ -454,5 +524,5 @@
+             if isinstance(error, ValueError):
+                 raise error
+-            raise ValueError('AWG не прошёл проверку соединения. Проверьте конфиг и доступность сервера. Прежний конфиг сохранён.')
++            raise ValueError('AWG не прошёл проверку через WAN1 и WAN2. Проверьте доступность сервера. Прежний конфиг сохранён.')
+ 
+     def remove(self, ident, check_native=True):
+--- a/recovery.py
++++ b/recovery.py
+@@ -25,5 +25,5 @@
+          'ui_adapter.py', 'prepare_install.py', 'portal_compatibility.py',
+          'route.conf.template', 'panel-module.js', 'settings-panel.js', 'statistics-panel.js')
+-OPTIONAL_FILES = ('frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
++OPTIONAL_FILES = ('vpn_access_pilot.py', 'site_magic_transit.py', 'frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
+                   'backup/vpn-layout.js', 'backup/vpn-client.js')
+ 
+--- a/install.sh
++++ b/install.sh
+@@ -43,5 +43,5 @@
+ chmod 700 "$ROOT/connections"
+ install -m 755 "$HERE/bin/awg" "$HERE/bin/amneziawg-go" "$ROOT/bin/"
+-for file in compatibility.py config_parser.py service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do
++for file in compatibility.py config_parser.py vpn_access_pilot.py site_magic_transit.py service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do
+  install -m 700 "$HERE/$file" "$ROOT/$file"
+ done

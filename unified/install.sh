@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+umask 077
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --check ]; }; then
+    echo "Usage: sh install.sh [--check]" >&2
+    exit 2
+fi
+[ "$(id -u)" -eq 0 ] || { echo "Run as root on the UniFi gateway." >&2; exit 1; }
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf -- "$WORK"' EXIT
+BASE=https://raw.githubusercontent.com/DjGreeZ/UniFi-AmneziaWG/v0.3.5
+PACKAGE=AmneziaWG-UniFi-v0.3.5.run
+cd "$WORK"
+curl -fsSL --connect-timeout 15 --max-time 300 "$BASE/$PACKAGE" -o "$PACKAGE"
+curl -fsSL --connect-timeout 15 --max-time 60 "$BASE/AmneziaWG-UniFi-v0.3.5.sha256" -o checksums
+sha256sum -c checksums
+sh "$PACKAGE" --extract payload
+cd payload
+patch --batch --forward --fuzz=0 -p1 < "$HERE/integration.patch"
+cp -- "$HERE/vpn_access_pilot.py" "$HERE/site_magic_transit.py" .
+python3 -m py_compile panel_service.py service.py ui_adapter.py vpn_access_pilot.py site_magic_transit.py
+python3 prepare_install.py --check
+[ "${1-}" != --check ] || exit 0
+if [ -d /data/awg-native ]; then
+    backup=$(mktemp -d /data/vpn-suite-preinstall.XXXXXX)
+    tar -czf "$backup/awg-native.tar.gz" -C /data awg-native
+    gzip -t "$backup/awg-native.tar.gz"
+    printf 'Pre-install backup: %s\n' "$backup/awg-native.tar.gz"
+fi
+sh install.sh
