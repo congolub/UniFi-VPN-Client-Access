@@ -29,3 +29,10 @@ if [ -d /data/awg-native ]; then
     printf 'Pre-install backup: %s\n' "$backup/awg-native.tar.gz"
 fi
 sh install.sh
+
+# The panel keeps Python modules imported in its process. Restart it after
+# installing an updated vpn_access_pilot.py so the UI sees the new matcher.
+if systemctl cat awg-native-panel.service >/dev/null 2>&1; then
+    systemctl restart awg-native-panel.service
+    systemctl is-active --quiet awg-native-panel.service
+fi
