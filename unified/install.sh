@@ -17,9 +17,11 @@ curl -fsSL --connect-timeout 15 --max-time 60 "$BASE/AmneziaWG-UniFi-v0.3.5.sha2
 sha256sum -c checksums
 sh "$PACKAGE" --extract payload
 cd payload
+cp -- "$HERE/network_compat.py" .
+python3 network_compat.py .
 patch --batch --forward --fuzz=0 -p1 < "$HERE/integration.patch"
 cp -- "$HERE/vpn_access_pilot.py" "$HERE/site_magic_transit.py" .
-python3 -m py_compile panel_service.py service.py ui_adapter.py vpn_access_pilot.py site_magic_transit.py
+python3 -m py_compile panel_service.py service.py ui_adapter.py vpn_access_pilot.py site_magic_transit.py network_compat.py
 python3 prepare_install.py --check
 [ "${1-}" != --check ] || exit 0
 if [ -d /data/awg-native ]; then
@@ -29,9 +31,6 @@ if [ -d /data/awg-native ]; then
     printf 'Pre-install backup: %s\n' "$backup/awg-native.tar.gz"
 fi
 sh install.sh
-
-# The panel keeps Python modules imported in its process. Restart it after
-# installing an updated vpn_access_pilot.py so the UI sees the new matcher.
 if systemctl cat awg-native-panel.service >/dev/null 2>&1; then
     systemctl restart awg-native-panel.service
     systemctl is-active --quiet awg-native-panel.service
