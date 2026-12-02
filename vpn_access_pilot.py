@@ -82,7 +82,11 @@ def native_matches(rows, ids):
         internet = match == ['-m', 'set', '!', '--match-set', 'UBIOS_local_network', 'dst']
         destination_set = (len(match) == 5 and match[:3] == ['-m', 'set', '--match-set']
                            and match[4] == 'dst' and re.fullmatch(r'UBIOS_trafficroute_(ip|dn)_\d+', match[3]))
-        if not internet and not destination_set:
+        # UniFi represents Region destinations with its native GeoIP matcher.
+        # Accept any two-letter ISO-3166 country code, not only a site-specific one.
+        geoip = (len(match) == 4 and match[:3] == ['-m', 'geoip', '--destination-country']
+                 and re.fullmatch(r'[A-Z]{2}', match[3]))
+        if not internet and not destination_set and not geoip:
             raise ValueError('У выбранного правила UniFi неподдерживаемый формат назначения')
         if internet:
             internet_sources[policy] = source
