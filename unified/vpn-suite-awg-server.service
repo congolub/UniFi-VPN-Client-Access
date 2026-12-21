@@ -1,0 +1,20 @@
+[Unit]
+Description=VPN Suite isolated inbound AmneziaWG server
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/data/awg-native/inbound-server/settings.json
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=exec
+UMask=0077
+Environment=GOMEMLIMIT=96MiB
+ExecStart=/usr/bin/python3 /data/awg-native/awg_server_trial.py serve
+ExecStopPost=/usr/bin/python3 /data/awg-native/awg_server_trial.py cleanup
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=8
+
+[Install]
+WantedBy=multi-user.target

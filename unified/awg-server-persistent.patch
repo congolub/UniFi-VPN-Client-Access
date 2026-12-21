@@ -1,0 +1,82 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -671,13 +671,13 @@
+     poll();const timer=setInterval(poll,3000);
+     return ()=>{alive=false;clearInterval(timer)};
+   },[]);
+-  async function act(action){
++  async function act(action,id){
+     setBusy(true);setError('');setQr('');
+     try{
+       const {token}=await load();
+       const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',
+         headers:{'Content-Type':'application/json','X-CSRF-Token':token},
+-        body:JSON.stringify({action,port:Number(port),name})});
++        body:JSON.stringify({action,id,port:Number(state?.port||port),name})});
+       const value=await response.json();
+       if(!response.ok)throw Error(value.error||'Операция не выполнена.');
+       if(value.qr){setQr(value.qr);setName('')}
+@@ -687,23 +687,29 @@
+   }
+   return h('section',{className:'awg-section'},
+     h('h2',null,'AmneziaWG Server'),
+-    h('p',null,'Изолированный сервер на 25 минут. Профиль даёт доступ только к тестовой странице.'),
++    h('p',null,'Профили сохраняются после остановки и перезагрузки. Доступ открыт к проверочной странице.'),
+     error&&h('p',{role:'alert'},error),
+     !state ? h('p',null,'Загрузка…') : state.starting ? h('p',null,'Запуск…') :
+-    state.running ? h('div',null,
+-      h('p',null,'UDP '+state.port+' · до '+new Date(state.expires*1000).toLocaleTimeString()),
+-      h('button',{type:'button',disabled:busy,onClick:()=>act('stop')},'Остановить'),
+-      h('form',{onSubmit:e=>{e.preventDefault();act('create')}},
+-        h('label',{className:'awg-field'},'Имя клиента',h('input',{value:name,maxLength:64,required:true,onChange:e=>setName(e.target.value)})),
+-        h('button',{type:'submit',disabled:busy||!name.trim()},'Создать клиент и QR')),
+-      h('ul',null,state.clients.map(peer=>h('li',{key:peer.address},peer.name+' · '+peer.address+' · '+
+-        (peer.handshake?'Подключался '+new Date(peer.handshake*1000).toLocaleTimeString():'Ожидает подключения')))),
+-      qr&&h('div',null,h('p',null,'Отсканируйте QR в AmneziaWG. Он содержит ключ клиента.'),
++    h('div',null,
++      state.running ? h('div',null,
++        h('p',null,'Работает · UDP '+state.port),
++        h('button',{type:'button',disabled:busy,onClick:()=>act('stop')},'Остановить'),
++        h('form',{onSubmit:e=>{e.preventDefault();act('create')}},
++          h('label',{className:'awg-field'},'Имя клиента',h('input',{value:name,maxLength:64,required:true,onChange:e=>setName(e.target.value)})),
++          h('button',{type:'submit',disabled:busy||!name.trim()},'Создать клиент и QR')))
++      : h('form',{onSubmit:e=>{e.preventDefault();act('start')}},
++          h('label',{className:'awg-field'},'UDP-порт',
++            h('input',{type:'number',min:1024,max:65535,required:true,value:state.port||port,readOnly:!!state.port,onChange:e=>setPort(e.target.value)})),
++          h('button',{type:'submit',disabled:busy},'Запустить сервер')),
++      h('ul',null,(state.clients||[]).map(peer=>h('li',{key:peer.id},
++        h('span',null,peer.name+' · '+peer.address+' · '+
++          (peer.handshake?'Подключался '+new Date(peer.handshake*1000).toLocaleTimeString():'Нет рукопожатия')),
++        h('button',{type:'button',disabled:busy,onClick:()=>{
++          if(window.confirm('Отозвать профиль «'+peer.name+'»? Для повторного подключения потребуется новый QR.'))act('revoke',peer.id);
++        }},'Отозвать')))),
++      state.running&&qr&&h('div',null,h('p',null,'Отсканируйте QR в AmneziaWG. Он содержит ключ клиента.'),
+         h('img',{src:qr,width:300,height:300,alt:'QR профиля AmneziaWG'}),
+-        h('button',{type:'button',onClick:()=>setQr('')},'Скрыть QR')))
+-    : h('form',{onSubmit:e=>{e.preventDefault();act('start')}},
+-        h('label',{className:'awg-field'},'UDP-порт',h('input',{type:'number',min:1024,max:65535,required:true,value:port,onChange:e=>setPort(e.target.value)})),
+-        h('button',{type:'submit',disabled:busy},'Запустить сервер')));
++        h('button',{type:'button',onClick:()=>setQr('')},'Скрыть QR'))));
+ }
+ 
+ const VPN_SECTIONS = [
+--- a/uninstall.py
++++ b/uninstall.py
+@@ -26,7 +26,7 @@
+     subprocess.run(['systemctl','disable','--now',panel_unit],check=True)
+     # Stop its reconciler before closing the listener again.
+     subprocess.run(['python3',str(root/'remote_access.py'),'--stop'],check=True)
+-for unit in ['awg-native-maintain.timer','awg-native-maintain.service','awg-native.service']:
++for unit in ['vpn-suite-awg-server.service','awg-native-maintain.timer','awg-native-maintain.service','awg-native.service']:
+     subprocess.run(['systemctl','disable','--now',unit],check=False)
+ subprocess.run(['python3',str(root/'service.py'),'--cleanup'],check=True)
+ for target,backup in restore:
+@@ -39,7 +39,7 @@
+         p.write_text(before);raise SystemExit('nginx не прошёл проверку. Конфигурация nginx восстановлена; файлы сохранены.')
+     subprocess.run(['systemctl','reload','nginx'],check=True)
+ subprocess.run(['ip','netns','del','awgm'],capture_output=True)
+-for name in ['awg-native.service','awg-native-maintain.service','awg-native-maintain.timer','awg-native.service.d/persistence.conf',panel_unit,'awg-native-remote.service','awg-native-recover.service','awg-native-recover.timer']:
++for name in ['vpn-suite-awg-server.service','awg-native.service','awg-native-maintain.service','awg-native-maintain.timer','awg-native.service.d/persistence.conf',panel_unit,'awg-native-remote.service','awg-native-recover.service','awg-native-recover.timer']:
+     (Path('/etc/systemd/system')/name).unlink(missing_ok=True)
+ subprocess.run(['systemctl','daemon-reload'],check=True)
+ if '--purge' in sys.argv:

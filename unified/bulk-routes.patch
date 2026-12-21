@@ -1,0 +1,126 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -580,12 +580,84 @@
+     h('a',{href:'/sidegate/',target:'_blank',rel:'noopener'},'Открыть Sidegate отдельно'),
+     h('iframe',{src:'/sidegate/',title:'Sidegate / Xray',
+       style:{display:'block',width:'100%',height:'max(640px, calc(100dvh - 190px))',border:0,marginTop:12}}));
++}
++
++function BulkRoutes() {
++  const [catalog,setCatalog] = React.useState(null), [selected,setSelected] = React.useState({});
++  const [enabled,setEnabled] = React.useState(''), [kill,setKill] = React.useState('');
++  const [exit,setExit] = React.useState(''), [query,setQuery] = React.useState('');
++  const [busy,setBusy] = React.useState(false), [message,setMessage] = React.useState('');
++  const endpoint='/proxy/network/awg-native/panel/bulk-routes';
++  async function request(data) {
++    setBusy(true);setMessage('');
++    try {
++      let response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store'});
++      if (!response.ok) throw Error('Не удалось загрузить правила UniFi.');
++      if (data) {
++        response=await fetch(endpoint,{method:'POST',credentials:'same-origin',
++          headers:{'Content-Type':'application/json','X-CSRF-Token':response.headers.get('X-CSRF-Token')||''},
++          body:JSON.stringify(data)});
++      }
++      const result=await response.json();
++      if (!response.ok) throw Error(result.error||'Действие не выполнено.');
++      setCatalog(result);setSelected({});
++      if(data?.action==='rollback')setMessage('Исходные правила восстановлены.');
++      if(data?.action==='commit')setMessage('Изменения подтверждены.');
++    } catch(error) {
++      setMessage(error.message);
++    } finally {setBusy(false);}
++  }
++  const count=Object.keys(selected).length;
++  const locked=busy||!!catalog?.rollback;
++  const rows=(catalog?.routes||[]).filter(row=>row.name.toLowerCase().includes(query.trim().toLowerCase()));
++  const change=(label,value,setValue,on,off)=>h('label',{className:'awg-field'},label,
++    h('select',{value,disabled:locked,onChange:e=>setValue(e.target.value)},
++      h('option',{value:''},'Оставить как есть'),h('option',{value:'on'},on),h('option',{value:'off'},off)));
++  function toggle(row) {
++    setSelected(previous=>{
++      if (Object.hasOwn(previous,row.id)) return Object.fromEntries(Object.entries(previous).filter(([key])=>key!==row.id));
++      if(Object.keys(previous).length>=catalog.limit) return previous;
++      return {...previous,[row.id]:row.version};
++    });
++  }
++  function apply() {
++    const changes={};
++    if(enabled)changes.enabled=enabled==='on';
++    if(kill)changes.kill_switch_enabled=kill==='on';
++    if(exit)changes.network_id=exit;
++    request({action:'apply',selection:selected,changes});
++  }
++  return h('details',{className:'awg-section',onToggle:e=>{if(e.currentTarget.open&&!catalog&&!busy)request();}},
++    h('summary',null,'Массовое редактирование правил UniFi'),
++    h('p',{className:'awg-small'},'Правила, назначенные клиентам VPN Suite, защищены от массовых изменений.'),
++    h('button',{type:'button',disabled:busy,onClick:()=>request()},'Обновить список'),
++    message&&h('p',{role:'status'},message),
++    catalog?.rollback?h('div',{className:'awg-actions'},
++      h('span',null,'Правил в журнале отката: '+catalog.rollback.count),
++      h('button',{type:'button',disabled:busy,onClick:()=>request({action:'rollback'})},'Откатить пакет'),
++      h('button',{type:'button',disabled:busy||catalog.rollback.phase!=='applied',
++        onClick:()=>request({action:'commit'})},'Подтвердить изменения')):null,
++    catalog&&h(React.Fragment,null,
++      h('label',{className:'awg-field'},'Поиск правил',h('input',{value:query,onChange:e=>setQuery(e.target.value)})),
++      h('p',{className:'awg-small'},'Выбрано '+count+' из '+catalog.limit),
++      h('div',{style:{maxHeight:260,overflowY:'auto'}},rows.map(row=>h('label',{key:row.id,className:'awg-check'},
++        h('input',{type:'checkbox',checked:Object.hasOwn(selected,row.id),
++          disabled:locked||row.locked||count>=catalog.limit&&!Object.hasOwn(selected,row.id),onChange:()=>toggle(row)}),
++        row.name+' · '+(row.enabled?'Включено':'Пауза')+' · '+row.exit+(row.locked?' · Используется VPN Suite':'')))),
++      change('Состояние',enabled,setEnabled,'Включить','Поставить на паузу'),
++      change('Kill Switch',kill,setKill,'Включить','Выключить'),
++      h('label',{className:'awg-field'},'Выход',h('select',{value:exit,disabled:locked,onChange:e=>setExit(e.target.value)},
++        h('option',{value:''},'Оставить как есть'),Object.entries(catalog.exits).map(([id,name])=>h('option',{key:id,value:id},name)))),
++      h('button',{type:'button',disabled:locked||!count||!(enabled||kill||exit),onClick:apply},'Применить к выбранным')));
+ }
++function AccessWithBulk(props) {
++  return h(React.Fragment,null,h(AccessPanel,props),h(BulkRoutes));
++}
+ 
+ const VPN_SECTIONS = [
+   {id:'awg',label:'AmneziaWG',page:Panel},
+   {id:'sidegate',label:'Sidegate / Xray',page:SidegatePanel},
+-  {id:'access',label:'Доступ VPN-клиентов',page:AccessPanel},
++  {id:'access',label:'Доступ VPN-клиентов',page:AccessWithBulk},
+   {id:'transit',label:'Транзит Site Magic',page:TransitPanel}
+ ];
+ 
+--- a/panel_service.py
++++ b/panel_service.py
+@@ -20,6 +20,7 @@
+ from panel_common import native, UniFi
+ import remote_access as remote
+ import health_check
++import bulk_routes
+ from telemetry import Collector
+ 
+ ROOT = remote.ROOT
+@@ -172,6 +173,12 @@
+     def do_GET(self):
+         if not self.authorized():
+             return self.reply({'error': 'Нужна сессия администратора UniFi'}, 403)
++        if self.path == '/bulk-routes':
++            try:
++                owner = {'id': self.headers['X-UserId'], 'role': self.headers['X-UserRole'].lower()}
++                return self.reply(bulk_routes.status(UniFi(owner)))
++            except (OSError, ValueError):
++                return self.reply({'error': 'Не удалось загрузить правила UniFi.'}, 503)
+         if self.path == '/vpn-client-access':
+             try:
+                 from vpn_access_pilot import BACKUP, PENDING, live_assignments, read_json
+@@ -196,6 +203,14 @@
+         global LAST_ERROR
+         if not self.authorized(True):
+             return self.reply({'error': 'Нужна сессия администратора и действующий CSRF-токен'}, 403)
++        if self.path == '/bulk-routes':
++            try:
++                owner = {'id': self.headers['X-UserId'], 'role': self.headers['X-UserRole'].lower()}
++                return self.reply(bulk_routes.run(UniFi(owner), self.body()))
++            except ValueError as error:
++                return self.reply({'error': str(error)}, 409)
++            except OSError:
++                return self.reply({'error': 'UniFi недоступен. Проверьте журнал отката.'}, 503)
+         transit_actions = {'/site-magic-transit': 'save', '/site-magic-transit/remove': 'remove'}
+         if self.path in transit_actions:
+             try:

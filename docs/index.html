@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Индивидуальная маршрутизация для клиентов WireGuard на UniFi.">
-<title>UniFi VPN Client Access</title>
+<title>VPN Suite 0.5.1 для UniFi</title>
 <style>
 :root{color-scheme:dark;--bg:#10161b;--panel:#182128;--line:#34434e;--ink:#f0f5f8;--muted:#b2c3cd;--accent:#94e0d5}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main,nav,footer{width:min(1100px,calc(100% - 40px));margin:auto}
@@ -12,13 +12,13 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:21px 0
 <nav><strong>VPN Client Access</strong><a href="https://github.com/congolub/UniFi-VPN-Client-Access">GitHub</a></nav>
 <main>
 <header class="hero">
-<h1>Доступ VPN-клиентов</h1>
+<h1>VPN Suite 0.5.1</h1>
 <p>Выберите, к каким сетям и сервисам получит доступ каждый клиент домашнего WireGuard. Панель берёт названия серверов, клиентов, сетей и правил прямо из UniFi.</p>
 <div class="actions"><a class="button primary" href="https://github.com/congolub/UniFi-VPN-Client-Access/blob/main/INSTALL.md">Установка</a><a class="button" href="#compatibility">Совместимость</a></div>
 </header>
 <section>
-<h2>Четыре раздела VPN Suite</h2>
-<p>AmneziaWG, Sidegate / Xray, доступ VPN-клиентов и транзит Site Magic доступны в Settings → VPN → VPN Suite. <a href="https://github.com/congolub/UniFi-VPN-Client-Access/tree/main/unified">Единый установщик из main</a> проверяет или устанавливает Sidegate на том же шлюзе.</p>
+<h2>Пять разделов VPN Suite</h2>
+<p>Исходящий и входящий AmneziaWG, Sidegate / Xray, доступ VPN-клиентов и транзит Site Magic доступны в Settings → VPN → VPN Suite. <a href="https://github.com/congolub/UniFi-VPN-Client-Access/tree/main/unified">Единый установщик из main</a> проверяет или устанавливает Sidegate на том же шлюзе.</p>
 <div class="grid">
 <article><h3>Кто подключается</h3><p>Отдельный набор для каждого клиента, общий выбор для нескольких или один набор на весь сервер. Новые клиенты наследуют общий набор.</p></article>
 <article><h3>К каким сетям есть доступ</h3><p>Разрешайте отдельные домашние подсети и сети Site Magic. При выборе нескольких клиентов прочерк показывает настройки, которые действуют только у части.</p></article>
@@ -27,6 +27,7 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:21px 0
 </section>
 <section>
 <h2>Как это работает</h2>
+<p>Входящий AmneziaWG выдаёт и отзывает QR. Постоянные назначения PBR для его клиентов ещё в разработке.</p>
 <ol>
 <li><strong>Сделайте бэкап.</strong> Панель сохранит текущие назначения как точку восстановления.</li>
 <li><strong>Выберите клиентов и настройки.</strong> Уже действующие назначения отмечены в форме.</li>
@@ -36,7 +37,7 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:21px 0
 </section>
 <section id="compatibility">
 <h2>Матрица совместимости</h2>
-<p>Текущая сборка из main поддерживает WireGuard IPv4 и правила Region/GeoIP для двухбуквенных ISO-кодов стран. OpenVPN и IPv6 пока вне поддержки. Установщик проверен на Network 11.1.58, 11.1.61, 11.1.65 и 11.2.51.</p>
+<p>VPN Suite 0.5.1 на базе AmneziaWG Client 0.3.5 поддерживает WireGuard IPv4 и правила Region/GeoIP для двухбуквенных ISO-кодов стран. OpenVPN и IPv6 пока вне поддержки. Установщик проверен на Network 11.1.58, 11.1.61, 11.1.65 и 11.2.51.</p>
 <div class="table" role="region" aria-label="Матрица совместимости" tabindex="0">
 <table>
 <caption>Результаты по моделям и версиям</caption>

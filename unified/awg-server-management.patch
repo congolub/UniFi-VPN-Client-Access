@@ -1,0 +1,92 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -655,29 +655,55 @@
+ }
+ 
+ function AwgServerPanel() {
+-  const [state,setState] = React.useState(null), [error,setError] = React.useState('');
++  const endpoint='/proxy/network/awg-native/panel/awg-server';
++  const [state,setState]=React.useState(null), [error,setError]=React.useState('');
++  const [busy,setBusy]=React.useState(false), [port,setPort]=React.useState('49178');
++  const [name,setName]=React.useState(''), [qr,setQr]=React.useState('');
++  async function load(){
++    const response=await fetch(endpoint,{credentials:'same-origin',cache:'no-store'});
++    if(!response.ok)throw Error('Не удалось получить состояние AWG Server.');
++    return {state:await response.json(),token:response.headers.get('X-CSRF-Token')||''};
++  }
+   React.useEffect(()=>{
+     let alive=true;
+-    async function load(){
+-      try{
+-        const r=await fetch('/proxy/network/awg-native/panel/awg-server',{credentials:'same-origin',cache:'no-store'});
+-        if(!r.ok)throw Error('Не удалось получить состояние AWG Server.');
+-        const value=await r.json();
+-        if(alive){setState(value);setError('')}
+-      }catch(e){if(alive)setError(e.message)}
+-    }
+-    load();const id=setInterval(load,5000);
+-    return ()=>{alive=false;clearInterval(id)};
++    const poll=()=>load().then(result=>{if(alive)setState(result.state)})
++      .catch(error=>{if(alive)setError(error.message)});
++    poll();const timer=setInterval(poll,3000);
++    return ()=>{alive=false;clearInterval(timer)};
+   },[]);
++  async function act(action){
++    setBusy(true);setError('');setQr('');
++    try{
++      const {token}=await load();
++      const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',
++        headers:{'Content-Type':'application/json','X-CSRF-Token':token},
++        body:JSON.stringify({action,port:Number(port),name})});
++      const value=await response.json();
++      if(!response.ok)throw Error(value.error||'Операция не выполнена.');
++      if(value.qr){setQr(value.qr);setName('')}
++      setState(value.starting?value:(await load()).state);
++    }catch(error){setError(error.message)}
++    finally{setBusy(false)}
++  }
+   return h('section',{className:'awg-section'},
+     h('h2',null,'AmneziaWG Server'),
+-    error ? h('p',{role:'alert'},error) : !state ? h('p',null,'Загрузка…') :
+-    !state.running ? h('p',null,'Тестовый сервер остановлен.') :
+-    h('div',null,
+-      h('p',null,'Изолированный тест · UDP '+ state.port),
+-      h('p',null,state.last_handshake?'Клиент подключился · '+new Date(state.last_handshake*1000).toLocaleTimeString():'Ожидание подключения клиента'),
+-      h('p',null,'Получено '+state.received+' байт · отправлено '+state.sent+' байт'),
+-      h('p',null,'Тест открыт до '+new Date(state.expires*1000).toLocaleTimeString())));
++    h('p',null,'Изолированный сервер на 25 минут. Профиль даёт доступ только к тестовой странице.'),
++    error&&h('p',{role:'alert'},error),
++    !state ? h('p',null,'Загрузка…') : state.starting ? h('p',null,'Запуск…') :
++    state.running ? h('div',null,
++      h('p',null,'UDP '+state.port+' · до '+new Date(state.expires*1000).toLocaleTimeString()),
++      h('button',{type:'button',disabled:busy,onClick:()=>act('stop')},'Остановить'),
++      h('form',{onSubmit:e=>{e.preventDefault();act('create')}},
++        h('label',{className:'awg-field'},'Имя клиента',h('input',{value:name,maxLength:64,required:true,onChange:e=>setName(e.target.value)})),
++        h('button',{type:'submit',disabled:busy||!name.trim()},'Создать клиент и QR')),
++      h('ul',null,state.clients.map(peer=>h('li',{key:peer.address},peer.name+' · '+peer.address+' · '+
++        (peer.handshake?'Подключался '+new Date(peer.handshake*1000).toLocaleTimeString():'Ожидает подключения')))),
++      qr&&h('div',null,h('p',null,'Отсканируйте QR в AmneziaWG. Он содержит ключ клиента.'),
++        h('img',{src:qr,width:300,height:300,alt:'QR профиля AmneziaWG'}),
++        h('button',{type:'button',onClick:()=>setQr('')},'Скрыть QR')))
++    : h('form',{onSubmit:e=>{e.preventDefault();act('start')}},
++        h('label',{className:'awg-field'},'UDP-порт',h('input',{type:'number',min:1024,max:65535,required:true,value:port,onChange:e=>setPort(e.target.value)})),
++        h('button',{type:'submit',disabled:busy},'Запустить сервер')));
+ }
+ 
+ const VPN_SECTIONS = [
+--- a/panel_service.py
++++ b/panel_service.py
+@@ -209,6 +209,13 @@
+         global LAST_ERROR
+         if not self.authorized(True):
+             return self.reply({'error': 'Нужна сессия администратора и действующий CSRF-токен'}, 403)
++        if self.path == '/awg-server':
++            try:
++                return self.reply(awg_server_trial.action(self.body()))
++            except ValueError as error:
++                return self.reply({'error': str(error)}, 409)
++            except (ImportError, OSError, subprocess.SubprocessError):
++                return self.reply({'error': 'Операция не выполнена. Проверьте журнал сервера.'}, 503)
+         if self.path == '/bulk-routes':
+             try:
+                 owner = {'id': self.headers['X-UserId'], 'role': self.headers['X-UserRole'].lower()}

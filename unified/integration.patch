@@ -731,11 +731,12 @@
 +            raise ValueError('AWG не прошёл проверку через WAN1 и WAN2. Проверьте доступность сервера. Прежний конфиг сохранён.')
 --- a/recovery.py
 +++ b/recovery.py
-@@ -27 +27 @@
+@@ -27 +27,2 @@
 -OPTIONAL_FILES = ('frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
-+OPTIONAL_FILES = ('vpn_access_pilot.py', 'site_magic_transit.py', 'frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
++OPTIONAL_FILES = ('vpn_access_pilot.py', 'vpn-access-rule-order.json', 'site_magic_transit.py', 'health_check.py', 'health-check.json', 'bulk_routes.py', 'awg_server_trial.py', 'awg-server-qr.whl',
++                  'frontend.js', 'backup/frontend.js', 'vpn-layout.js', 'vpn-client.js',
 --- a/install.sh
 +++ b/install.sh
 @@ -45 +45 @@
 -for file in compatibility.py config_parser.py service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do
-+for file in compatibility.py config_parser.py vpn_access_pilot.py site_magic_transit.py service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do
++for file in compatibility.py config_parser.py vpn_access_pilot.py site_magic_transit.py health_check.py bulk_routes.py awg_server_trial.py awg-server-qr.whl service.py maintain.py uninstall.py uninstall.sh console.sh panel_service.py panel_common.py remote_access.py telemetry.py remove_legacy_ha.py recovery.py recover.sh ui_adapter.py prepare_install.py portal_compatibility.py; do

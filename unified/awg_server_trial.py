@@ -1,0 +1,250 @@
+"""Manage a persistent, isolated inbound AmneziaWG server."""
+import base64
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent
+RUN = Path('/run/vpn-suite-awg-server')
+LOCK = RUN.with_suffix('.lock')
+STATE = RUN / 'state.json'
+SETTINGS = ROOT / 'inbound-server' / 'settings.json'
+UNIT = 'vpn-suite-awg-server'
+NS = 'awg-trial-panel'
+IFACE = 'awgtpanel'
+SERVER = ipaddress.ip_address('198.18.78.1')
+NETWORK = ipaddress.ip_network('198.18.78.0/24')
+HTTP_PORT = 18078
+WHEEL = ROOT / 'awg-server-qr.whl'
+if WHEEL.is_file():
+    sys.path.append(str(WHEEL))
+
+
+def cmd(*args, data=None, check=True):
+    return subprocess.run(args, input=data, text=True, capture_output=True,
+                          check=check, timeout=8).stdout.strip()
+
+
+def awg(*args, data=None):
+    return cmd('ip', 'netns', 'exec', NS, str(ROOT / 'bin/awg'), *args, data=data)
+
+
+def firewall(config, operation, check=True):
+    return cmd('iptables', '-w', '3', operation, 'INPUT', '-i', config['wan'],
+               '-d', config['endpoint'] + '/32', '-p', 'udp', '--dport',
+               str(config['port']), '-m', 'comment', '--comment', UNIT, '-j', 'ACCEPT',
+               check=check)
+
+
+def read(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save(path, config):
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as temporary:
+        try:
+            json.dump(config, temporary)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            Path(temporary.name).replace(path)
+        finally:
+            Path(temporary.name).unlink(missing_ok=True)
+
+
+def status():
+    config = read(SETTINGS)
+    runtime = read(STATE)
+    running = bool(runtime.get('ready'))
+    stamps, traffic = {}, {}
+    if running:
+        try:
+            stamps = dict(line.split() for line in awg('show', IFACE, 'latest-handshakes').splitlines())
+            traffic = {key: int(rx) for key, rx, _ in
+                       (line.split() for line in awg('show', IFACE, 'transfer').splitlines())}
+        except subprocess.CalledProcessError:
+            running = False
+    return {'running': running, 'port': config.get('port'),
+            'clients': [{'id': key, 'name': peer['name'], 'address': peer['address'],
+                         'handshake': int(stamps.get(key, 0)), 'received': traffic.get(key, 0)}
+                        for key, peer in config.get('clients', {}).items()]}
+
+
+def bind_options(port):
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError('Укажите UDP-порт от 1024 до 65535.')
+    if NS in [line.split()[0] for line in cmd('ip', 'netns', 'list').splitlines()]:
+        raise ValueError('Тестовое сетевое пространство уже занято.')
+    if Path(f'/sys/class/net/{IFACE}').exists():
+        raise ValueError('Тестовый интерфейс уже занят.')
+    if cmd('ss', '-Hlun', f'sport = :{port}'):
+        raise ValueError('UDP-порт уже занят.')
+    route = json.loads(cmd('ip', '-j', '-4', 'route', 'get', '1.1.1.1'))[0]
+    endpoint = ipaddress.IPv4Address(route['prefsrc'])
+    if not endpoint.is_global:
+        raise ValueError('На активном WAN нужен публичный IPv4.')
+    routes = json.loads(cmd('ip', '-j', '-4', 'route', 'show', 'table', 'all'))
+    if any(NETWORK.overlaps(ipaddress.ip_network(item['dst'], strict=False))
+           for item in routes if item.get('dst') not in (None, 'default')):
+        raise ValueError('Тестовая подсеть пересекается с существующим маршрутом.')
+    return {'port': port, 'wan': route['dev'], 'endpoint': str(endpoint)}
+
+
+def start(port):
+    config = read(SETTINGS)
+    if STATE.exists():
+        raise ValueError('Сервер уже запущен или запускается.')
+    if config and port != config['port']:
+        raise ValueError('Используйте сохранённый UDP-порт для существующих профилей.')
+    bind_options(port)
+    if not config:
+        private = cmd(str(ROOT / 'bin/awg'), 'genkey')
+        headers = random.SystemRandom().sample(range(1000000000, 2000000000), 4)
+        config = {'port': port, 'private': private, 'clients': {},
+                  'public': cmd(str(ROOT / 'bin/awg'), 'pubkey', data=private + '\n'),
+                  'parameters': dict(Jc=4, Jmin=40, Jmax=70, S1=31, S2=48,
+                                     **{f'H{i}': value for i, value in enumerate(headers, 1)})}
+        save(SETTINGS, config)
+    cmd('systemctl', 'enable', '--now', '--no-block', UNIT + '.service')
+    return {'starting': True}
+
+
+def client(name):
+    name = name.strip() if isinstance(name, str) else ''
+    if not name or len(name) > 64 or not name.isprintable():
+        raise ValueError('Укажите имя клиента длиной до 64 символов.')
+    config = read(SETTINGS)
+    runtime = read(STATE)
+    if not runtime.get('ready'):
+        raise ValueError('Сначала запустите сервер.')
+    peers = config['clients']
+    if len(peers) >= 16 or any(peer['name'] == name for peer in peers.values()):
+        raise ValueError('Имя уже используется или достигнут предел в 16 клиентов.')
+    from qrcode import QRCode
+    private = cmd(str(ROOT / 'bin/awg'), 'genkey')
+    public = cmd(str(ROOT / 'bin/awg'), 'pubkey', data=private + '\n')
+    used = {peer['address'] for peer in peers.values()}
+    address = next(str(SERVER + offset) for offset in range(1, 17) if str(SERVER + offset) not in used)
+    parameters = '\n'.join(f'{key} = {value}' for key, value in config['parameters'].items())
+    profile = (f'[Interface]\nPrivateKey = {private}\nAddress = {address}/32\n'
+               f'{parameters}\n\n[Peer]\nPublicKey = {config["public"]}\n'
+               f'AllowedIPs = {SERVER}/32\nEndpoint = {runtime["endpoint"]}:{config["port"]}\n'
+               'PersistentKeepalive = 15\n')
+    qr = QRCode(border=4)
+    qr.add_data(profile)
+    matrix = qr.get_matrix()
+    size = len(matrix)
+    path = ''.join(f'M{x} {y}h1v1h-1z' for y, row in enumerate(matrix)
+                   for x, filled in enumerate(row) if filled)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
+           f'shape-rendering="crispEdges"><path fill="white" d="M0 0h{size}v{size}H0z"/>'
+           f'<path d="{path}"/></svg>')
+    awg('set', IFACE, 'peer', public, 'allowed-ips', address + '/32')
+    peers[public] = {'name': name, 'address': address}
+    try:
+        save(SETTINGS, config)
+    except OSError:
+        awg('set', IFACE, 'peer', public, 'remove')
+        raise
+    return {'qr': 'data:image/svg+xml;base64,' + base64.b64encode(svg.encode()).decode()}
+
+
+def revoke(peer_id):
+    config = read(SETTINGS)
+    peers = config.get('clients', {})
+    if not isinstance(peer_id, str) or peer_id not in peers:
+        raise ValueError('Клиент уже отозван или недоступен.')
+    del peers[peer_id]
+    save(SETTINGS, config)
+    if read(STATE).get('ready'):
+        try:
+            awg('set', IFACE, 'peer', peer_id, 'remove')
+        except (OSError, subprocess.SubprocessError):
+            cmd('systemctl', 'stop', '--no-block', UNIT + '.service')
+            raise ValueError('Клиент удалён из настроек. Сервер остановлен, запустите его заново.')
+    return {'revoked': True}
+
+
+def action(data):
+    if not isinstance(data, dict):
+        raise ValueError('Неверный запрос.')
+    with LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        operation = data.get('action')
+        if operation == 'start':
+            return start(data.get('port'))
+        if operation == 'stop':
+            cmd('systemctl', 'disable', '--now', '--no-block', UNIT + '.service')
+            return {'running': False}
+        if operation == 'create':
+            return client(data.get('name'))
+        if operation == 'revoke':
+            return revoke(data.get('id'))
+        raise ValueError('Неизвестное действие.')
+
+
+def interfaces():
+    config = read(SETTINGS)
+    runtime = bind_options(config['port'])
+    save(STATE, runtime)
+    cmd('ip', 'netns', 'add', NS)
+    engine = subprocess.Popen([str(ROOT / 'bin/amneziawg-go'), '-f', IFACE],
+                              stdin=subprocess.DEVNULL)
+    for _ in range(40):
+        if Path(f'/sys/class/net/{IFACE}').exists():
+            break
+        if engine.poll() is not None:
+            raise RuntimeError('AmneziaWG engine exited')
+        time.sleep(0.1)
+    cmd('ip', 'link', 'set', IFACE, 'netns', NS)
+    parameters = tuple(str(part).lower() for pair in config['parameters'].items() for part in pair)
+    awg('set', IFACE, 'listen-port', str(config['port']), 'private-key', '/dev/stdin',
+        *parameters, data=config['private'] + '\n')
+    for key, peer in config['clients'].items():
+        awg('set', IFACE, 'peer', key, 'allowed-ips', peer['address'] + '/32')
+    cmd('ip', '-n', NS, 'addr', 'add', f'{SERVER}/{NETWORK.prefixlen}', 'dev', IFACE)
+    cmd('ip', '-n', NS, 'link', 'set', 'lo', 'up')
+    cmd('ip', '-n', NS, 'link', 'set', IFACE, 'up')
+    web = RUN / 'www'
+    web.mkdir(exist_ok=True)
+    (web / 'index.html').write_text('AmneziaWG LTE OK\n')
+    http = subprocess.Popen(['ip', 'netns', 'exec', NS, '/usr/bin/python3', '-m', 'http.server',
+                             str(HTTP_PORT), '--bind', str(SERVER), '--directory', str(web)])
+    firewall(runtime, '-I')
+    runtime['ready'] = True
+    save(STATE, runtime)
+    return engine, http
+
+
+def serve():
+    with LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        engine, http = interfaces()
+    while engine.poll() is None and http.poll() is None:
+        time.sleep(1)
+    raise RuntimeError('Isolated server process exited')
+
+
+def cleanup():
+    config = read(STATE)
+    if config:
+        firewall(config, '-D', check=False)
+        cmd('ip', 'netns', 'del', NS, check=False)
+        cmd('ip', 'link', 'del', IFACE, check=False)
+        STATE.unlink(missing_ok=True)
+        (RUN / 'www/index.html').unlink(missing_ok=True)
+        (RUN / 'state.tmp').unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    {'serve': serve, 'cleanup': cleanup}[sys.argv[1]]()

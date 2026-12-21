@@ -1,0 +1,60 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -654,8 +654,35 @@
+   return h(React.Fragment,null,h(AccessPanel,props),h(BulkRoutes));
+ }
+ 
++function AwgServerPanel() {
++  const [state,setState] = React.useState(null), [error,setError] = React.useState('');
++  React.useEffect(()=>{
++    let alive=true;
++    async function load(){
++      try{
++        const r=await fetch('/proxy/network/awg-native/panel/awg-server',{credentials:'same-origin',cache:'no-store'});
++        if(!r.ok)throw Error('Не удалось получить состояние AWG Server.');
++        const value=await r.json();
++        if(alive){setState(value);setError('')}
++      }catch(e){if(alive)setError(e.message)}
++    }
++    load();const id=setInterval(load,5000);
++    return ()=>{alive=false;clearInterval(id)};
++  },[]);
++  return h('section',{className:'awg-section'},
++    h('h2',null,'AmneziaWG Server'),
++    error ? h('p',{role:'alert'},error) : !state ? h('p',null,'Загрузка…') :
++    !state.running ? h('p',null,'Тестовый сервер остановлен.') :
++    h('div',null,
++      h('p',null,'Изолированный тест · UDP '+ state.port),
++      h('p',null,state.last_handshake?'Клиент подключился · '+new Date(state.last_handshake*1000).toLocaleTimeString():'Ожидание подключения клиента'),
++      h('p',null,'Получено '+state.received+' байт · отправлено '+state.sent+' байт'),
++      h('p',null,'Тест открыт до '+new Date(state.expires*1000).toLocaleTimeString())));
++}
++
+ const VPN_SECTIONS = [
+   {id:'awg',label:'AmneziaWG',page:Panel},
++  {id:'awg-server',label:'AmneziaWG Server',page:AwgServerPanel},
+   {id:'sidegate',label:'Sidegate / Xray',page:SidegatePanel},
+   {id:'access',label:'Доступ VPN-клиентов',page:AccessWithBulk},
+   {id:'transit',label:'Транзит Site Magic',page:TransitPanel}
+--- a/panel_service.py
++++ b/panel_service.py
+@@ -21,6 +21,7 @@
+ import remote_access as remote
+ import health_check
+ import bulk_routes
++import awg_server_trial
+ from telemetry import Collector
+ 
+ ROOT = remote.ROOT
+@@ -173,6 +174,11 @@
+     def do_GET(self):
+         if not self.authorized():
+             return self.reply({'error': 'Нужна сессия администратора UniFi'}, 403)
++        if self.path == '/awg-server':
++            try:
++                return self.reply(awg_server_trial.status())
++            except (OSError, ValueError):
++                return self.reply({'error': 'Не удалось получить состояние AWG Server.'}, 503)
+         if self.path == '/bulk-routes':
+             try:
+                 owner = {'id': self.headers['X-UserId'], 'role': self.headers['X-UserRole'].lower()}

@@ -1,0 +1,125 @@
+--- a/service.py
++++ b/service.py
+@@ -16,6 +16,7 @@
+ import time
+ from http.server import BaseHTTPRequestHandler
+ from config_parser import parse
++import health_check
+ from compatibility import valid_network_id
+ 
+ ROOT = Path('/data/awg-native')
+@@ -236,25 +237,31 @@
+         self.next_probe = 0
+ 
+     def probe(self):
+-        for address in ('1.1.1.1', '1.0.0.1'):
+-            try:
+-                output = ns('curl', '-4', '--interface', self.out, '--noproxy', '*',
+-                            '--connect-timeout', '4', '--max-time', '7', '--fail', '--silent',
+-                            '--write-out', '\nawg_time=%{time_starttransfer}',
+-                            f'https://{address}/cdn-cgi/trace', timeout=9)
+-                values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+-                ip = str(ipaddress.ip_address(values['ip']))
+-                break
+-            except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError):
+-                continue
++        health_url = health_check.url()
++        if health_url:
++            latency = health_check.probe(ns, self.out, health_url)
++            ip = ''
+         else:
+-            raise RuntimeError('AWG: ни один HTTPS-адрес проверки не ответил')
++            for address in ('1.1.1.1', '1.0.0.1'):
++                try:
++                    output = ns('curl', '-4', '--interface', self.out, '--noproxy', '*',
++                                '--connect-timeout', '4', '--max-time', '7', '--fail', '--silent',
++                                '--write-out', '\nawg_time=%{time_starttransfer}',
++                                f'https://{address}/cdn-cgi/trace', timeout=9)
++                    values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
++                    ip = str(ipaddress.ip_address(values['ip']))
++                    break
++                except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError):
++                    continue
++            else:
++                raise RuntimeError('AWG: ни один HTTPS-адрес проверки не ответил')
++            latency = float(values.get('awg_time', 0))
+         handshake = max([int(line.split()[1]) for line in run(AWG, 'show', self.out, 'latest-handshakes').splitlines()] or [0])
+         if not handshake:
+             raise ValueError('Нет handshake')
+         transfer = run(AWG, 'show', self.out, 'transfer').splitlines()
+         counters = [line.split() for line in transfer]
+-        return {'ip': ip, 'handshake': handshake, 'latency': round(float(values.get('awg_time', 0)) * 1000),
++        return {'ip': ip, 'handshake': handshake, 'latency': round(latency * 1000),
+                 'received': sum(int(x[1]) for x in counters), 'sent': sum(int(x[2]) for x in counters)}
+ 
+     def probe_with_wan_status(self):
+--- a/panel_service.py
++++ b/panel_service.py
+@@ -19,6 +19,7 @@
+ 
+ from panel_common import native, UniFi
+ import remote_access as remote
++import health_check
+ from telemetry import Collector
+ 
+ ROOT = remote.ROOT
+@@ -188,7 +189,7 @@
+         if self.path == '/metrics':
+             return self.reply(TELEMETRY.public())
+         if self.path == '/state':
+-            return self.reply({**remote.public(), 'error': LAST_ERROR})
++            return self.reply({**remote.public(), 'error': LAST_ERROR, 'health_url': health_check.url()})
+         return self.reply({'error': 'Not found'}, 404)
+ 
+     def do_POST(self):
+@@ -237,6 +238,10 @@
+             return self.reply({'error': 'Not found'}, 404)
+         try:
+             data = self.body()
++            if set(data) == {'health_url'}:
++                value = data['health_url']
++                connections = native()['connections'] if value != '' else []
++                return self.reply({'health_url': health_check.configure(value, connections)})
+             remote.configure(data, {'id': self.headers['X-UserId'], 'role': self.headers['X-UserRole'].lower()})
+             with AUTH_LOCK:
+                 SESSIONS.clear()
+--- a/settings-panel.js
++++ b/settings-panel.js
+@@ -3,6 +3,7 @@
+ const React=i(602086),h=React.createElement,Button=i(997872).A,Input=i(206725).A;
+ function Settings(){
+  const[state,setState]=React.useState(null),[form,setForm]=React.useState(null),[error,setError]=React.useState(''),[busy,setBusy]=React.useState(false),[saved,setSaved]=React.useState(false);
++ const [health,setHealth]=React.useState(''),[healthMessage,setHealthMessage]=React.useState('');
+  const mounted=React.useRef(true);
+  const fields=s=>({...s,allow:s.allow.join('\n'),password:'',repeat:''});
+  async function api(data){
+@@ -12,17 +13,28 @@
+   const response=await fetch('/proxy/network/awg-native/panel/configure',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':r.headers.get('X-CSRF-Token')||''},body:JSON.stringify(data)});
+   const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось сохранить настройки');return result;
+  }
+- React.useEffect(()=>{mounted.current=true;api().then(s=>{if(mounted.current){setState(s);setForm(fields(s))}}).catch(e=>setError(e.message));return()=>{mounted.current=false}},[]);
++ React.useEffect(()=>{mounted.current=true;api().then(s=>{if(mounted.current){setState(s);setForm(fields(s));setHealth(s.health_url||'')}}).catch(e=>setError(e.message));return()=>{mounted.current=false}},[]);
+  const edit=(key,value)=>{setForm(f=>({...f,[key]:value}));setSaved(false);setError('')};
+  async function save(){
+   if(form.enabled&&form.password!==form.repeat){setError('Пароли не совпадают');return}
+   setBusy(true);setSaved(false);setError('');
+   try{const s=await api({...form,allow:form.allow.split(/[\s,;]+/).filter(Boolean)});setState(s);setForm(fields(s));setSaved(true)}catch(e){setError(e.message)}finally{setBusy(false)}
+  }
++ async function saveHealth(){
++  setBusy(true);setHealthMessage('');
++  try{const s=await api({health_url:health.trim()});setHealth(s.health_url);setHealthMessage('Сохранено')}
++  catch(e){setHealthMessage(e.message)}finally{setBusy(false)}
++ }
+  const input=(key,label,type='text',placeholder='')=>h(Input,{label,type,placeholder,value:String(form[key]),variant:'secondary',width:'100%',disabled:busy,autoComplete:type==='password'?'new-password':'off',onChange:e=>edit(key,e.target.value)});
+  if(!form)return h('p',{className:'awg-muted'},error||'Загрузка настроек…');
+  return h('div',{className:'awg-access',style:{maxWidth:760}},
+   h('style',null,'[data-awg-panel] .awg-access textarea{font:inherit;width:100%;min-height:100px;padding:10px;border:1px solid var(--awg-border);border-radius:5px;background:var(--awg-bg);color:inherit}[data-awg-panel] .awg-access-fields{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}@media(max-width:900px){[data-awg-panel] .awg-access-fields{grid-template-columns:1fr}}'),
++  h('section',{className:'awg-section'},h('h3',null,'Проверка HTTPS'),
++   h(Input,{label:'Адрес проверки',value:health,width:'100%',disabled:busy,
++     placeholder:'Адрес по умолчанию',onChange:e=>{setHealth(e.target.value);setHealthMessage('')}}),
++   h('p',{className:'awg-small'},'Пустое поле возвращает проверку по умолчанию. При собственном адресе внешний IP на карточке не измеряется.'),
++   h(Button,{variant:'primary',type:'button',disabled:busy,onClick:saveHealth},'Сохранить проверку'),
++   healthMessage&&h('p',{role:'status'},healthMessage)),
+   h('h3',null,'Доступ из интернета'),h('p',{className:'awg-muted'},'Отдельный HTTPS-адрес для управления AmneziaWG. Вход — по паролю панели.'),
+   h('label',{className:'awg-check'},h('input',{type:'checkbox',checked:form.enabled,disabled:busy,onChange:e=>edit('enabled',e.target.checked)}),'Включить внешний доступ'),
+   form.enabled&&h('section',{className:'awg-section',style:{marginTop:20}},

@@ -16,6 +16,7 @@ FILTER_CHAIN = 'AWG_VPN_ACCESS_FILTER'
 NATIVE_PBR = 'UBIOS_PREROUTING_PBR'
 NATIVE_PREROUTING = 'UBIOS_PREROUTING_JUMP'
 BACKUP = Path('/data/awg-native/vpn-access-backup.json')
+RULE_ORDER = BACKUP.with_name('vpn-access-rule-order.json')
 
 
 def command(*args, data=None):
@@ -200,8 +201,17 @@ def compile_policy(catalog, request):
     home, magic = catalog['homeNetworks'], catalog['siteMagicNetworks']
     allowed = {row['subnet'] for row in selected(home, request['home']) + selected(magic, request['magic'])}
     internal = {row['subnet'] for row in home + magic}
-    matches = native_matches(rule_rows('mangle', NATIVE_PBR),
-                             {r['id'] for r in selected(catalog['rules'], request['rules'])})
+    native = rule_rows('mangle', NATIVE_PBR)
+    ids = {r['id'] for r in selected(catalog['rules'], request['rules'])}
+    matches = native_matches(native, ids)
+    for earlier, later in read_json(RULE_ORDER) or []:
+        if earlier == later or not {earlier, later} <= ids:
+            continue
+        first, = native_matches(native, {earlier})
+        second, = native_matches(native, {later})
+        if matches.index(first) > matches.index(second):
+            matches.remove(first)
+            matches.insert(matches.index(second), first)
     routes = [
         ['-m', 'addrtype', '--dst-type', 'LOCAL', '-j', 'RETURN'],
         *[['-d', cidr, '-j', 'RETURN'] for cidr in sorted(internal)],

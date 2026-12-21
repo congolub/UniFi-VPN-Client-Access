@@ -1,0 +1,97 @@
+--- a/telemetry.py
++++ b/telemetry.py
+@@ -19,6 +19,8 @@
+         self.db.executescript('''
+             CREATE TABLE IF NOT EXISTS stability (key TEXT, minute INTEGER, up INTEGER, backup INTEGER,
+                 down INTEGER, disabled INTEGER, unknown INTEGER, PRIMARY KEY(key, minute));
++            CREATE TABLE IF NOT EXISTS primary_health (key TEXT, minute INTEGER, up INTEGER,
++                down INTEGER, PRIMARY KEY(key, minute));
+             CREATE TABLE IF NOT EXISTS usage (key TEXT, month TEXT, received INTEGER, sent INTEGER,
+                 since INTEGER, PRIMARY KEY(key, month));
+         ''')
+@@ -26,6 +28,7 @@
+         self.previous = {}
+         self.current = {}
+         self.pending = {}
++        self.primary_pending = {}
+         self.usage = {}
+         self.updated = 0
+         self.last_save = 0
+@@ -74,6 +77,9 @@
+                 # At most one sample per polling interval; gaps are never filled as uptime.
+                 bucket = self.pending.setdefault((key, minute), [0, 0, 0, 0, 0])
+                 bucket[{1: 0, 2: 1, 3: 2, 4: 3, 0: 4}[state]] += 1
++                if state in (1, 2, 3) and isinstance(c.get('healthy'), bool):
++                    primary = self.primary_pending.setdefault((key, minute), [0, 0])
++                    primary[0 if c['healthy'] else 1] += 1
+                 entry = self.usage.get((key, month))
+                 if entry is None:
+                     row = self.db.execute('SELECT received,sent,since FROM usage WHERE key=? AND month=?', (key, month)).fetchone()
+@@ -97,12 +103,18 @@
+                 self.db.execute('''INSERT INTO stability VALUES(?,?,?,?,?,?,?)
+                     ON CONFLICT(key,minute) DO UPDATE SET up=up+excluded.up, backup=backup+excluded.backup,
+                     down=down+excluded.down, disabled=disabled+excluded.disabled, unknown=unknown+excluded.unknown''', (key, minute, *values))
++            for (key, minute), values in self.primary_pending.items():
++                self.db.execute('''INSERT INTO primary_health VALUES(?,?,?,?)
++                    ON CONFLICT(key,minute) DO UPDATE SET up=up+excluded.up,
++                    down=down+excluded.down''', (key, minute, *values))
+             for (key, month), values in self.usage.items():
+                 self.db.execute('INSERT OR REPLACE INTO usage VALUES(?,?,?,?,?)', (key, month, *values))
+             self.db.execute('DELETE FROM stability WHERE minute < ?', (int(now or time.time()) // 60 - 1440,))
++            self.db.execute('DELETE FROM primary_health WHERE minute < ?', (int(now or time.time()) // 60 - 1440,))
+             self.db.execute("DELETE FROM usage WHERE month < strftime('%Y-%m','now','-2 months')")
+             self.db.commit()
+             self.pending.clear()
++            self.primary_pending.clear()
+ 
+     def public(self):
+         now = time.time()
+@@ -115,11 +127,19 @@
+                 for (pending_key, minute), row in self.pending.items():
+                     if pending_key == key and minute >= start:
+                         values[minute] = [a+b for a,b in zip(values.get(minute, [0]*5), row)]
++                primary = {row[0]: list(row[1:]) for row in self.db.execute(
++                    'SELECT minute,up,down FROM primary_health WHERE key=? AND minute>=?', (key, start))}
++                for (pending_key, minute), row in self.primary_pending.items():
++                    if pending_key == key and minute >= start:
++                        old_up, old_down = primary.get(minute, (0, 0))
++                        primary[minute] = [old_up + row[0], old_down + row[1]]
+                 history = []
+                 up = total = known = 0
+                 for minute, row in sorted(values.items()):
+                     phase = 3 if row[2] else 2 if row[1] else 1 if row[0] else 4 if row[3] else 0
+-                    history.append([minute * 60, phase, min(60, sum(row) * 5)])
++                    primary_up, primary_down = primary.get(minute, (0, 0))
++                    health = 2 if primary_up and primary_down else 1 if primary_up else 3 if primary_down else 0
++                    history.append([minute * 60, phase, min(60, sum(row) * 5), health])
+                     up += row[0] + row[1]
+                     total += sum(row[:3])
+                     known += sum(row[:4])
+--- a/statistics-panel.js
++++ b/statistics-panel.js
+@@ -37,6 +37,7 @@
+ const bytes=n=>n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B';
+ const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+ const phaseNames=['Нет данных','Работает','Через резерв','Нет соединения','Выключено'];
++const primaryHealth=['Нет данных','Доступен','Связь прерывалась','Недоступен'];
+ const phaseColors=['var(--awg-neutral)','var(--awg-green)','var(--awg-orange)','var(--awg-red)','var(--awg-border)'];
+ class ChartBoundary extends React.Component{constructor(p){super(p);this.state={failed:false}}static getDerivedStateFromError(){return{failed:true}}render(){return this.state.failed?h('span',{className:'awg-small'},'График временно недоступен'):this.props.children}}
+ const Globe=()=>h('svg',{width:20,height:20,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.3,'aria-hidden':true},h('circle',{cx:12,cy:12,r:10}),h('ellipse',{cx:12,cy:12,rx:4.5,ry:10}),h('path',{d:'M2 12h20M4 6.5c4 2 12 2 16 0M4 17.5c4-2 12-2 16 0'}));
+@@ -58,7 +59,7 @@
+  return h('div',{className:'awg-history-row'},h('button',{type:'button',title:row.name,'aria-label':'Настроить '+row.name,onClick:()=>onOpen(row)},h(Globe)),
+  h('div',{className:'awg-history',tabIndex:0,'aria-label':row.name+' — история стабильности',onMouseMove:point,onMouseLeave:()=>setHover(null),onFocus:()=>setHover(count-1),onBlur:()=>setHover(null),onKeyDown:e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setHover(x=>Math.max(0,Math.min(count-1,(x??count-1)+(e.key==='ArrowLeft'?-1:1))))}}},
+  h('svg',{viewBox:`0 0 ${count} 8`,preserveAspectRatio:'none','aria-hidden':true},runs.map((r,idx)=>h('rect',{key:idx,x:r.start,y:0,width:r.length,height:8,fill:phaseColors[r.phase],opacity:r.phase===0?.5:1}))),
+- hover!==null&&h('div',{className:'awg-history-tooltip',style:{left:Math.min(80,Math.max(0,hover/count*100))+'%',transform:hover/count>.7?'translateX(-100%)':undefined}},h('strong',null,row.name+' · '+clock(start+hover*60)),phaseNames[data?.[1]||0],data&&h('div',{className:'awg-small'},'Наблюдений за минуту: '+data[2]+' с'))),
++ hover!==null&&h('div',{className:'awg-history-tooltip',style:{left:Math.min(80,Math.max(0,hover/count*100))+'%',transform:hover/count>.7?'translateX(-100%)':undefined}},h('strong',null,row.name+' · '+clock(start+hover*60)),phaseNames[data?.[1]||0],data&&h('div',{className:'awg-small'},'Основной туннель: '+primaryHealth[data[3]||0]),data&&h('div',{className:'awg-small'},'Наблюдений за минуту: '+data[2]+' с'))),
+  h('button',{type:'button','aria-label':'Открыть '+row.name,onClick:()=>onOpen(row)},'›'));
+ }
+ function Statistics({rows,onOpen,theme,status}){
+@@ -69,6 +70,8 @@
+  h('div',{className:'awg-cards'},rows.map(row=>{const metric=data?.connections?.[row.network_id],exit=rows.find(c=>c.id===row.active_exit);const unavailable=data?.stale||!!error;return h('section',{className:'awg-card',key:row.network_id||row.id},
+  h('div',{className:'awg-card-title'},h('button',{type:'button',className:'awg-name',onClick:()=>onOpen(row)},row.name),h('span',{className:'awg-uptime',title:'Доступность по наблюдениям за 24 часа. Работа через резерв учитывается; выключенные периоды и отсутствие данных исключены.',style:{color:metric?.availability<95?'var(--awg-red)':undefined}},metric?.availability==null?'—':metric.availability+'%')),
+  h('div',{className:'awg-card-line'},h('span',null,'Состояние'),status(row)),
++ row.phase==='fallback'&&h('div',{className:'awg-card-line'},h('span',null,'Основной туннель'),
++   h('span',{className:'awg-card-value'},unavailable?'Нет данных':row.healthy?'Доступен':'Недоступен')),
+  h('div',{className:'awg-card-line'},h('span',null,'Внешний IP'),h('span',{className:'awg-card-value'},exit?.ip||'—')),
+  h('div',{className:'awg-card-line'},h('span',null,'Трафик за месяц'),h('span',{className:'awg-card-value',title:metric?'Учёт с '+new Date(metric.since*1000).toLocaleString():''},metric?bytes(metric.month_received+metric.month_sent):'—')),
+  h(Throughput,{value:unavailable?null:metric,theme}),
