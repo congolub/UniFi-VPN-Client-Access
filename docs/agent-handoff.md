@@ -1,6 +1,6 @@
 # Задание для локального агента VPN Suite
 
-Работай с [репозиторием congolub/UniFi-VPN-Client-Access](https://github.com/congolub/UniFi-VPN-Client-Access) и базовой точкой `v0.5.1`. Создай рабочую ветку с префиксом `codex/`. Прочитай [установщик и описание сборки](../unified/README.md), [матрицу](../COMPATIBILITY.md), [установку и восстановление](../INSTALL.md). Если рядом с клоном есть `AGENTS.md`, прочитай и его.
+Работай с [репозиторием congolub/UniFi-VPN-Client-Access](https://github.com/congolub/UniFi-VPN-Client-Access) и базовой веткой [`codex/vpn-suite-0.5.1`](https://github.com/congolub/UniFi-VPN-Client-Access/tree/codex/vpn-suite-0.5.1). Создай рабочую ветку с префиксом `codex/`. Прочитай [установщик и описание сборки](../unified/README.md), [матрицу](../COMPATIBILITY.md), [установку и восстановление](../INSTALL.md). Если рядом с клоном есть `AGENTS.md`, прочитай и его.
 
 Владелец отдельно передаст адрес лабораторного UCG-Fiber. Сначала проверь только доступ на чтение по SSH существующим ключом. Используй `ssh -o BatchMode=yes -o ConnectTimeout=5 root@<адрес-Fiber>` со сверкой существующего host key. При недоступности остановись на локальном анализе. Адреса, ключи, QR, пароли, персональные имена и бэкапы в GitHub не добавляй. До согласования плана на шлюзе ничего не меняй.
 
