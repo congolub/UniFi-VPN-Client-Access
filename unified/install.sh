@@ -19,10 +19,32 @@ sh "$PACKAGE" --extract payload
 cd payload
 cp -- "$HERE/network_compat.py" .
 patch --batch --forward --fuzz=0 -p1 < "$HERE/integration.patch"
+patch --batch --forward --fuzz=0 -p1 < "$HERE/network-ui.patch"
 python3 network_compat.py .
 cp -- "$HERE/vpn_access_pilot.py" "$HERE/site_magic_transit.py" .
 python3 -m py_compile panel_service.py service.py ui_adapter.py vpn_access_pilot.py site_magic_transit.py network_compat.py
 python3 prepare_install.py --check
+python3 "$HERE/verify_profiles.py" > "$WORK/profiles-before.json"
+echo 'Existing VPN profile links verified.'
+
+# Keep an existing Sidegate installation on its installed release.
+sidegate_bundle=
+if command -v sidegate >/dev/null 2>&1 && systemctl is-active --quiet sidegated.service; then
+    sidegate check
+    echo 'Existing Sidegate passed preflight and will be kept.'
+elif [ -e /data/sidegate ] || systemctl cat sidegated.service >/dev/null 2>&1; then
+    echo 'Existing Sidegate is inactive or incomplete. Recover it before installing VPN Suite.' >&2
+    exit 1
+else
+    sidegate_bundle="$WORK/sidegate-v0.4.0-arm64.tar.gz"
+    curl -fsSL --connect-timeout 15 --max-time 300 \
+        https://github.com/MeafQ/sidegate/releases/download/v0.4.0/sidegate-v0.4.0-arm64.tar.gz \
+        -o "$sidegate_bundle"
+    printf '%s  %s\n' '4c1e36fd095fdd7a669e3ed5ae87568538ad2cf42e5e66882231b768122c0a5e' \
+        "$sidegate_bundle" | sha256sum -c -
+    tar -xzf "$sidegate_bundle" -C "$WORK" sidegated
+    "$WORK/sidegated" check
+fi
 [ "${1-}" != --check ] || exit 0
 if [ -d /data/awg-native ]; then
     backup=$(mktemp -d /data/vpn-suite-preinstall.XXXXXX)
@@ -46,6 +68,11 @@ if [ -d /data/awg-native ]; then
     printf 'Pre-install backup: %s\n' "$backup/awg-native.tar.gz"
 fi
 sh install.sh
+python3 "$HERE/verify_profiles.py" > "$WORK/profiles-after.json"
+if ! cmp -s "$WORK/profiles-before.json" "$WORK/profiles-after.json"; then
+    echo 'VPN profile links changed during installation. Review the pre-install backup.' >&2
+    exit 1
+fi
 
 # The panel keeps Python modules imported in its process. Restart it after
 # installing an updated vpn_access_pilot.py so the UI sees the new matcher.
@@ -53,3 +80,11 @@ if systemctl cat awg-native-panel.service >/dev/null 2>&1; then
     systemctl restart awg-native-panel.service
     systemctl is-active --quiet awg-native-panel.service
 fi
+if [ -n "$sidegate_bundle" ]; then
+    if ! "$WORK/sidegated" install --bundle "$sidegate_bundle" --yes; then
+        echo 'VPN Suite was installed. Sidegate installation failed. Check the reported error and rerun the installer.' >&2
+        exit 1
+    fi
+fi
+systemctl is-active --quiet sidegated.service
+echo 'VPN Suite and Sidegate are ready. Configure Sidegate in Settings → VPN → VPN Suite.'

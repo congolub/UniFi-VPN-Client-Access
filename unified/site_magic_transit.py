@@ -4,6 +4,7 @@ import fcntl
 import ipaddress
 import json
 import re
+import subprocess
 import sys
 
 from vpn_access_pilot import (
@@ -24,6 +25,35 @@ def settings():
 
 def kernel_routes(*args):
     return json.loads(command('ip', '-j', '-4', *args))
+
+
+def fill_awg_routing_tables(exits):
+    """Resolve an AWG profile before UniFi records its table in the database."""
+    rules = None
+    for item in exits:
+        marker = item.pop('awg_marker', '') or ''
+        match = re.fullmatch(r'amneziawg-([1-4])\.conf', marker)
+        if item.get('routing_table') or not match:
+            continue
+        slot = match.group(1)
+        meta = read_json(BACKUP.parent / 'connections' / slot / 'meta.json') or {}
+        if meta.get('network_id') != item['id']:
+            continue
+        try:
+            peers = command('ip', 'netns', 'exec', 'awgm', 'wg', 'show',
+                            'awgb' + slot, 'allowed-ips').split()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if len(peers) != 2 or not peers[1].endswith('/32'):
+            continue
+        if rules is None:
+            rules = kernel_routes('rule', 'show')
+        source = peers[1].split('/')[0]
+        tables = {str(row.get('table', '')) for row in rules if row.get('src') == source}
+        marked = {str(row.get('table', '')) for row in rules if 'fwmark' in row and 'fwmask' in row}
+        matches = {table for table in tables & marked if re.fullmatch(r'\d+\.wgclt\d+', table)}
+        if len(matches) == 1:
+            item['routing_table'] = matches.pop().split('.')[0]
 
 
 def exit_mark(catalog, exit_id, rules, *, require_default):

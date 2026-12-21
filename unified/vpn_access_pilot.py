@@ -122,10 +122,12 @@ def active_selections(catalog):
                and row[-2:] == ['-j', 'RETURN']}
     wan = ''
     if route_entries and route_entries[-1][:3] == ['-j', 'MARK', '--set-xmark']:
-        for candidate in catalog['wans']:
+        exits = [row['id'] for row in catalog['wans']]
+        exits.extend('vpn:' + row['id'] for row in catalog.get('vpnExits', []))
+        for candidate in exits:
             try:
-                if wan_mark(catalog, candidate['id']) == route_entries[-1][-1]:
-                    wan = candidate['id']
+                if wan_mark(catalog, candidate) == route_entries[-1][-1]:
+                    wan = candidate
                     break
             except ValueError:
                 continue
@@ -168,6 +170,9 @@ def validate(request):
 def wan_mark(catalog, wan):
     if not wan:
         return None
+    if wan.startswith('vpn:'):
+        from site_magic_transit import exit_mark, kernel_routes
+        return exit_mark(catalog, wan, kernel_routes('rule', 'show'), require_default=False)
     row, = selected(catalog['wans'], [wan])
     table = str(row.get('routing_table'))
     if not table.isdecimal():

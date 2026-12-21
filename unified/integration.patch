@@ -9,7 +9,7 @@
 @@ -175 +175 @@
 -  return h(NativeLayout,{selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
 +  return h(embedded ? React.Fragment : NativeLayout,embedded ? null : {selectedSection:'amnezia'},h('div',{'data-awg-panel':'',style:{...style,'--awg-radius':i(309130).kc}},h('style',null,CSS),
-@@ -182,0 +183,415 @@
+@@ -182,0 +183,428 @@
 +
 +function AccessPanel({embedded=false}={}) {
 +  const {themeName} = useTheme();
@@ -177,10 +177,15 @@
 +      h('span',{className:'awg-label'},'Остальной интернет'),
 +      h('select',{value:wan,disabled:!targets.length,onChange:event=>setSelection('wan',event.target.value),
 +        'aria-describedby':'wg-access-wan-help'},
-+        wan === '__mixed__' && h('option',{value:'__mixed__',disabled:true},'У клиентов разные WAN'),
++        wan === '__mixed__' && h('option',{value:'__mixed__',disabled:true},'У клиентов разные выходы'),
++        wan && wan !== '__mixed__' && !wans.some(row=>row.id===wan) &&
++          !(catalog?.vpnExits || []).some(row=>'vpn:'+row.id===wan) &&
++          h('option',{value:wan,disabled:true},'Сохранённый выход недоступен'),
 +        h('option',{value:''},'По умолчанию UniFi'),
 +        wans.map(wan=>h('option',{key:wan.id,value:wan.id},
-+          'WAN'+wan.slot+(wan.name && wan.name.toUpperCase()!=='WAN'+wan.slot ? ' · '+wan.name : '')))),
++          'WAN'+wan.slot+(wan.name && wan.name.toUpperCase()!=='WAN'+wan.slot ? ' · '+wan.name : ''))),
++        (catalog?.vpnExits || []).map(exit=>h('option',
++          {key:exit.id,value:'vpn:'+exit.id,disabled:!exit.routing_table},'VPN · '+exit.name))),
 +      h('span',{id:'wg-access-wan-help',className:'awg-small'},
 +        'Выход для интернет-трафика без совпадения с выбранными правилами.')),
 +    h('div',{className:'wg-access-footer'},
@@ -400,8 +405,16 @@
 +function LegacyAccess() { return h(UnifiedPanel,{initial:'access'}); }
 +function LegacyTransit() { return h(UnifiedPanel,{initial:'transit'}); }
 +
++function SidegatePanel() {
++  return h('section',{'aria-label':'Sidegate / Xray'},
++    h('a',{href:'/sidegate/',target:'_blank',rel:'noopener'},'Открыть Sidegate отдельно'),
++    h('iframe',{src:'/sidegate/',title:'Sidegate / Xray',
++      style:{display:'block',width:'100%',height:'max(640px, calc(100dvh - 190px))',border:0,marginTop:12}}));
++}
++
 +const VPN_SECTIONS = [
 +  {id:'awg',label:'AmneziaWG',page:Panel},
++  {id:'sidegate',label:'Sidegate / Xray',page:SidegatePanel},
 +  {id:'access',label:'Доступ VPN-клиентов',page:AccessPanel},
 +  {id:'transit',label:'Транзит Site Magic',page:TransitPanel}
 +];
@@ -429,7 +442,7 @@
 +++ b/panel_service.py
 @@ -14,0 +15 @@
 +import subprocess
-@@ -30,0 +32,74 @@
+@@ -30,0 +32,78 @@
 +
 +
 +def vpn_client_access_catalog():
@@ -485,7 +498,8 @@
 +                      AND upper(n.wan_network_group) ~ '^WAN[0-9]*$'
 +                ) wan),
 +            'vpnExits', (SELECT coalesce(json_agg(json_build_object('id', n.id, 'name', n.name,
-+                                                   'routing_table', n.dynamic_part->>'routing_table_id')
++                                                   'routing_table', n.dynamic_part->>'routing_table_id',
++                                                   'awg_marker', n.dynamic_part->>'wireguard_client_configuration_filename')
 +                                                ORDER BY n.name, n.id), '[]')
 +                         FROM config.network_conf n WHERE n.enabled AND n.purpose = 'vpn-client'),
 +            'rules', (SELECT coalesce(json_agg(rule ORDER BY rule.name, rule.id), '[]')
@@ -503,8 +517,11 @@
 +        cwd='/', text=True, capture_output=True, check=True, timeout=4,
 +        env={**os.environ, 'PGOPTIONS': '-c default_transaction_read_only=on -c statement_timeout=3000'},
 +    )
-+    return json.loads(result.stdout)
-@@ -94,0 +170,14 @@
++    catalog = json.loads(result.stdout)
++    from site_magic_transit import fill_awg_routing_tables
++    fill_awg_routing_tables(catalog['vpnExits'])
++    return catalog
+@@ -94,0 +174,14 @@
 +        if self.path == '/vpn-client-access':
 +            try:
 +                from vpn_access_pilot import BACKUP, PENDING, live_assignments, read_json
@@ -519,7 +536,7 @@
 +                return self.reply({**vpn_client_access_catalog(), 'transitRules': settings()})
 +            except (OSError, subprocess.SubprocessError, ValueError):
 +                return self.reply({'error': 'Не удалось загрузить настройки транзита'}, 503)
-@@ -104,0 +194,38 @@
+@@ -104,0 +198,38 @@
 +        transit_actions = {'/site-magic-transit': 'save', '/site-magic-transit/remove': 'remove'}
 +        if self.path in transit_actions:
 +            try:
@@ -558,7 +575,7 @@
 +                return self.reply({'error': str(error)}, 400)
 +            except (OSError, subprocess.SubprocessError):
 +                return self.reply({'error': 'Не удалось запустить тест. Правила автоматически снимаются.'}, 503)
-@@ -265,0 +393,10 @@
+@@ -265,0 +397,10 @@
 +        try:
 +            subprocess.run(['/usr/bin/python3', str(ROOT / 'vpn_access_pilot.py'), 'reconcile'],
 +                           check=True, timeout=9)

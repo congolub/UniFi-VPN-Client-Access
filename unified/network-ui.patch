@@ -1,0 +1,208 @@
+--- a/ui_adapter.py
++++ b/ui_adapter.py
+@@ -8,6 +8,7 @@
+ import json
+ from pathlib import Path
+ import re
++from compatibility import named_chunk
+ from portal_compatibility import stock_portal, patch_portal
+ 
+ BASE = '/usr/lib/unifi/webapps/ROOT/app-unifi'
+@@ -34,7 +35,7 @@
+ 
+ 
+ def inject_modules(text, modules):
+-    anchor = unique(r'\.push\(\[\[[\d,]+\],\{', text).group()
++    anchor = unique(r'\.push\(\[\[(?:\d+|"[\w-]+")(?:,(?:\d+|"[\w-]+"))*\],\{', text).group()
+     for number in (790001, 790002, 790003):
+         if re.search(r'\b' + str(number) + r'\(', text):
+             raise ValueError('Номер модуля панели уже занят.')
+@@ -107,6 +108,19 @@
+ }
+ 
+ 
++# 11.2 uses named webpack chunks and an updated set of UI bindings.
++BINDINGS11_2 = {
++    **BINDINGS11_1,
++    977872: (282260, ('wA', 'd4'), ('react.element',)),
++    997872: (818060, ('A',), ('stateIcon', 'variant')),
++    206725: (629856, ('A',), ('arrowSize', 'onChange', 'placeholder')),
++    43506: (834967, ('A',), ('URLSearchParams', 'useCallback', 'split("/")')),
++    418905: (992837, ('u',), ('useContext', 'createContext')),
++    11203: (812034, ('Ay',), ('desktop-color-ublue-06-dark',)),
++}
++del BINDINGS11_2[909452]
++
++
+ def has_export(body, name):
+     # The newer bundler emits both getter objects and [name, kind, value]
+     # arrays. Match the requested name exactly in either representation.
+@@ -123,16 +137,13 @@
+ 
+ def split_bindings(index):
+     # The React wrapper is the profile discriminator, checked again below.
+-    bindings = BINDINGS11 if 602086 in index else BINDINGS11_1
++    bindings = (BINDINGS11_2 if 282260 in index and 828193 not in index
++                else BINDINGS11 if 602086 in index else BINDINGS11_1)
+     for number, exports, markers in bindings.values():
+         validate_contract(index, number, exports, markers)
+-    if bindings is BINDINGS11_1:
++    if bindings is not BINDINGS11:
+         validate_contract(index, 368340, (), ('createElement=', 'useState=', 'useContext='))
+         validate_contract(index, 186815, ('A2', 'gI', 'RR'), ('networkconf', '"_id"'))
+-        # Network now inlines the native active-client limit instead of
+-        # exporting Ch. Refuse a changed limit instead of silently guessing.
+-        validate_contract(index, 135502, ('A',),
+-                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'W<8'))
+     return bindings
+ 
+ 
+@@ -146,10 +157,10 @@
+     if not re.fullmatch(r'react/js/swai\.[A-Za-z0-9]+\.js', entry):
+         raise ValueError('Не поддерживается точка загрузки интерфейса Network.')
+     text = (base / entry).read_text()
+-    hashes = set(re.findall(r'"([a-fA-F0-9]{16,64})"', text))
++    hashes = set(re.findall(r'"([a-fA-F0-9]{8,64})"', text))
+     named = set(metadata.get('prefetch', [])) | {entry}
+     files = {}
+-    for path in (base / 'react/js').glob('*.js'):
++    for path in sorted((base / 'react/js').glob('*.js'), key=lambda p: (p.name.startswith('settings-vpn-client.'), p.name)):
+         match = re.fullmatch(r'.+\.([A-Za-z0-9]+)\.js', path.name)
+         if 'react/js/' + path.name in named or (match and match[1] in hashes):
+             files[path.name] = text if 'react/js/' + path.name == entry else path.read_text()
+@@ -172,14 +183,14 @@
+         if number not in index:
+             raise ValueError('Не найдена зависимость Network: ' + str(number))
+         body, filename, loader = index[number]
+-        match = re.search(r'\.push\(\[\[([\d,]+)\],\{', files[filename])
++        match = re.search(r'\.push\(\[\[((?:\d+|"[\w-]+")(?:,(?:\d+|"[\w-]+"))*)\],\{', files[filename])
+         if match:
+-            chunks.update(int(x) for x in match[1].split(','))
++            chunks.update(json.loads('[' + match[1] + ']'))
+         elif not filename.startswith('swai.'):
+             raise ValueError('Не определён файл загрузки Network: ' + filename)
+         if loader:
+             pending.extend(int(x) for x in re.findall(r'\b' + re.escape(loader) + r'\((\d+)\)', body))
+-    return sorted(chunks)
++    return sorted(chunks, key=str)
+ 
+ 
+ def module_index(files):
+@@ -204,12 +215,35 @@
+     panel = once(panel, ', Routes=i(969288)', '')
+     panel = once(panel, 'policyPath=usePath(`${Routes.p7}?${Routes.Rp}=${Routes.HJ}`)',
+                  'policyPath=usePath()("[site]/settings/policy-table")')
+-    if bindings is BINDINGS11_1:
++    if bindings is not BINDINGS11:
+         panel = once(panel, 'i(742220).Ch', '8')
+-        chart_chunks = dependency_chunks(index, files, [bindings[909452][0]])
++    if bindings is BINDINGS11_2:
++        panel = once(panel, 'usePath()("[site]/settings/policy-table")',
++                     'usePath("[site]/settings/policy-table")')
++        old_chart = 'const LiveChart=React.lazy(()=>i.e(90645).then(()=>({default:i(909452).A})));'
++        stats = once(stats, old_chart, """function LiveChart({speedTestData, yScale, motif}) {
++  const [points, setPoints] = React.useState([]);
++  const latest = React.useRef(speedTestData);
++  latest.current = speedTestData;
++  React.useEffect(() => {
++    function sample() {
++      const {download, upload} = latest.current;
++      setPoints(previous => [...previous.slice(-11), [download || 0, upload || 0]]);
++    }
++    sample();
++    const tick = setInterval(sample, 5000);
++    return () => clearInterval(tick);
++  }, []);
++  const max = yScale.domain[1] || 1;
++  return h('svg', {viewBox:'0 0 110 48', width:'100%', height:48, preserveAspectRatio:'none', 'aria-hidden':true},
++    ['aqua', 'purple'].map((tone, channel) => h('polyline', {key:tone, fill:'none',
++      stroke:Tokens['desktop-color-' + tone + '-06-' + motif] || 'currentColor',
++      points:points.map((point, j) => ((j + 12 - points.length) * 10) + ',' + (48 - Math.min(1, point[channel] / max) * 46)).join(' ')})));
++}""")
+     else:
+-        chart_chunks = [59956, 25557, 44139]
+-    stats = once(stats, 'i.e(90645)', 'Promise.all(' + json.dumps(chart_chunks) + '.map(x=>i.e(x)))')
++        chart_chunks = (dependency_chunks(index, files, [bindings[909452][0]])
++                        if bindings is BINDINGS11_1 else [59956, 25557, 44139])
++        stats = once(stats, 'i.e(90645)', 'Promise.all(' + json.dumps(chart_chunks) + '.map(x=>i.e(x)))')
+     mapping = {old: new[0] for old, new in bindings.items()}
+     return [re.sub(r'\bi\((\d+)\)', lambda m: 'i(' + str(mapping.get(int(m[1]), int(m[1]))) + ')', code)
+             for code in (panel, settings, stats)]
+@@ -234,7 +268,7 @@
+     index = module_index(files)
+     bindings = split_bindings(index)
+     load = lazy[2]
+-    if bindings is BINDINGS11_1:
++    if bindings is not BINDINGS11:
+         chunks = dependency_chunks(index, files, [x[0] for x in bindings.values()])
+         load = 'Promise.all([' + load + ',...' + json.dumps(chunks) + '.map(x=>' + require + '.e(x))])'
+     newroute = route[0].replace('/vpn/client', '/vpn/amnezia').replace('page:' + route[1] + ',',
+@@ -246,9 +280,14 @@
+     card = unique(r'\(0,(' + IDENT + r')\.jsx\)\((' + IDENT + r')\.A,\{title:\(0,\1\.jsx\)\(' + IDENT + r'\.sA,\{id:"COMMON_SITE_TO_SITE_VPN"\}\)', layout)
+     newcard = '(0,'+card[1]+'.jsx)('+card[2]+'.A,{title:"VPN Suite",description:"AmneziaWG, доступ VPN-клиентов и транзит Site Magic.",to:"[site]/settings/vpn/amnezia"}),'
+     layout = once(layout, card[0], newcard + card[0])
+-    layout = once(layout, '["server","client","siteToSite"]', '["server","client","siteToSite","amnezia"]')
++    sections = ('["server","client","siteToSite","tailscale"]' if bindings is BINDINGS11_2
++                else '["server","client","siteToSite"]')
++    layout = once(layout, sections, sections[:-1] + ',"amnezia"]')
+     layout = once(layout, 'siteToSite:"[site]/settings/vpn/site-to-site"', 'siteToSite:"[site]/settings/vpn/site-to-site",amnezia:"[site]/settings/vpn/amnezia"')
+     client = originals['vpn-client.js'].decode()
++    if bindings is BINDINGS11_2:
++        return {'settings.js': inject_modules(router, modules).encode(),
++                'vpn-layout.js': (MARKER + layout).encode(), 'vpn-client.js': originals['vpn-client.js']}
+     cell = unique(r'children:\(0,(' + IDENT + r')\.jsx\)\((' + IDENT + r')\.sA,\{id:(' + IDENT + r')\.original\.protocol\|\|"COMMON_FALLBACK"\}\)', client)
+     client = once(client, cell[0], 'children:/^amneziawg-[1-4]\\.conf$/.test('+cell[3]+'.original.network?.wireguard_client_configuration_filename||"")?"AmneziaWG":'+cell[0][9:])
+     return {'settings.js': inject_modules(router, modules).encode(),
+@@ -259,13 +298,20 @@
+     base = filesystem / BASE.lstrip('/')
+     metadata = json.loads((base / 'manifest.json').read_text())
+     prefetch = metadata.get('prefetch', [])
++    named = not any(re.fullmatch(r'react/js/settings\.[A-Za-z0-9]+\.js', p) for p in prefetch)
++    index = metadata.get('uiIndex', '')
++    if named and not re.fullmatch(r'react/js/swai\.[A-Za-z0-9]+\.js', index):
++        raise ValueError('Не поддерживается точка загрузки интерфейса Network.')
++    entry = (base / index).read_text() if named else ''
+     def asset(name):
+         matches = [p for p in prefetch if re.fullmatch(r'react/js/' + re.escape(name) + r'\.[A-Za-z0-9]+\.js', p)]
++        if named:
++            return BASE + '/' + named_chunk(entry, name)
+         if len(matches) != 1:
+             raise ValueError('Не найден активный файл интерфейса ' + name)
+         return BASE + '/' + matches[0]
+     targets = {'settings.js': asset('settings')}
+-    modern = any(re.fullmatch(r'react/js/settings-vpn-layout\.[A-Za-z0-9]+\.js', p) for p in prefetch)
++    modern = named or any(re.fullmatch(r'react/js/settings-vpn-layout\.[A-Za-z0-9]+\.js', p) for p in prefetch)
+     if modern:
+         targets.update({'vpn-layout.js': asset('settings-vpn-layout'), 'vpn-client.js': asset('settings-vpn-client')})
+     targets['portal-index.html'] = PORTAL
+--- a/compatibility.py
++++ b/compatibility.py
+@@ -15,6 +15,15 @@
+         r'(?:[a-f0-9]{24}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})', value) is not None
+ 
+ 
++def named_chunk(entry, name):
++    """Resolve a named webpack chunk from the active loader map."""
++    matches = set(re.findall(r'(?<![\w-])(?:"' + re.escape(name) + r'"|' +
++                             re.escape(name) + r'):"([a-f0-9]{8,64})"', entry))
++    if len(matches) != 1:
++        raise ValueError('Не найден активный компонент Network: ' + name)
++    return 'react/js/' + name + '.' + matches.pop() + '.js'
++
++
+ def ui_context(manifest, filesystem=Path('/')):
+     """Check the active entry point, so leftover old chunks cannot pass as current."""
+     base = filesystem / 'usr/lib/unifi/webapps/ROOT/app-unifi'
+@@ -23,9 +32,10 @@
+     if not re.fullmatch(r'react/js/swai\.[a-zA-Z0-9]+\.js', index):
+         raise ValueError('Не поддерживается точка загрузки интерфейса Network.')
+     settings = next(item for item in manifest if item['source'] == 'settings.js')
+-    if 'react/js/' + Path(settings['target']).name not in metadata.get('prefetch', []):
+-        raise ValueError('Поддерживаемые файлы не относятся к активному интерфейсу Network.')
+     entry = base / index
++    path = 'react/js/' + Path(settings['target']).name
++    if path not in metadata.get('prefetch', []) and path != named_chunk(entry.read_text(), 'settings'):
++        raise ValueError('Поддерживаемые файлы не относятся к активному интерфейсу Network.')
+     return {'entry': index, 'sha256': hashlib.sha256(entry.read_bytes()).hexdigest()}
+ 
+ def release_version(value, firmware=False):

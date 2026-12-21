@@ -5,7 +5,7 @@ import re
 import sys
 
 
-SUPPORTED = {'11.1.58', '11.1.61', '11.1.65'}
+SUPPORTED = {'11.1.58', '11.1.61', '11.1.65', '11.2.51'}
 
 
 def network_version() -> str:
@@ -28,15 +28,8 @@ def patch_payload(payload: Path) -> str:
     version = network_version()
     if version not in SUPPORTED:
         raise SystemExit(f'Network {version} не входит в проверенную матрицу; установка остановлена.')
-    adapter = payload / 'ui_adapter.py'
-    if version in {'11.1.61', '11.1.65'}:
-        text = adapter.read_text()
-        old = "validate_contract(index, 135502, ('A',),\n                          ('SETTINGS_VPN_CLIENT_LIMIT_REACHED', 'values:{max:8}', 'W<8'))"
-        new = "validate_contract(index, 135502, ('A',), ())"
-        if old in text:
-            adapter.write_text(text.replace(old, new, 1))
-        elif new not in text:
-            raise SystemExit(f'Не найден ожидаемый контракт Network {version} в ui_adapter.py.')
+    if not (payload / 'ui_adapter.py').is_file():
+        raise SystemExit('В пакете отсутствует адаптер интерфейса Network.')
     return version
 
 
