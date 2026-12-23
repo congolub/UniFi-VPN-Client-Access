@@ -36,19 +36,30 @@ label = "Тестовая версия 0.3.5 · IPv4"
 if source.count(label) != 1:
     raise SystemExit("Unexpected AmneziaWG footer")
 panel.write_text(source.replace(label, f"VPN Suite {sys.argv[1]} · AmneziaWG Client 0.3.5 · IPv4"))
+installer = Path("install.sh")
+source = installer.read_text()
+marker = "bulk_routes.py awg_server_trial.py awg-server-qr.whl"
+if source.count(marker) != 1:
+    raise SystemExit("Unexpected inbound server install manifest")
+installer.write_text(source.replace(
+    marker, "bulk_routes.py awg_server_trial.py inbound_pbr_path.py awg-server-qr.whl"
+))
 PYTHON
 python3 network_compat.py .
+patch --batch --forward --fuzz=0 -p1 < "$HERE/poland-card.patch"
+patch --batch --forward --fuzz=0 -p1 < "$HERE/awg-server-exit-picker.patch"
 cp -- "$HERE/vpn_access_pilot.py" "$HERE/site_magic_transit.py" .
 cp -- "$HERE/verify_upgrade.py" .
 cp -- "$HERE/health_check.py" .
 cp -- "$HERE/bulk_routes.py" .
-cp -- "$HERE/awg_server_trial.py" .
+cp -- "$HERE/awg_server_trial.py" "$HERE/inbound_pbr_path.py" .
 curl -fsSL --connect-timeout 15 --max-time 60 \
     https://files.pythonhosted.org/packages/dd/b8/d2d6d731733f51684bbf76bf34dab3b70a9148e8f2cef2bb544fccec681a/qrcode-8.2-py3-none-any.whl \
     -o awg-server-qr.whl
 printf '%s  %s\n' '16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f' awg-server-qr.whl | sha256sum -c -
 PYTHONPATH=./awg-server-qr.whl python3 -c 'from qrcode import QRCode'
 python3 -m py_compile panel_service.py service.py ui_adapter.py vpn_access_pilot.py site_magic_transit.py network_compat.py
+python3 -m py_compile awg_server_trial.py inbound_pbr_path.py
 python3 prepare_install.py --check
 python3 "$HERE/verify_profiles.py" > "$WORK/profiles-before.json"
 python3 verify_upgrade.py > "$WORK/settings-before.json"
