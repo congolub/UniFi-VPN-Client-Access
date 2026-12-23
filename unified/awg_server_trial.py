@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 
+from inbound_pbr_path import InboundPath, PathError
+
 ROOT = Path(__file__).resolve().parent
 RUN = Path('/run/vpn-suite-awg-server')
 LOCK = RUN.with_suffix('.lock')
@@ -22,6 +24,7 @@ IFACE = 'awgtpanel'
 SERVER = ipaddress.ip_address('198.18.78.1')
 NETWORK = ipaddress.ip_network('198.18.78.0/24')
 HTTP_PORT = 18078
+PBR_JOURNAL = RUN / 'pbr.json'
 WHEEL = ROOT / 'awg-server-qr.whl'
 if WHEEL.is_file():
     sys.path.append(str(WHEEL))
@@ -60,6 +63,20 @@ def save(path, config):
             Path(temporary.name).replace(path)
         finally:
             Path(temporary.name).unlink(missing_ok=True)
+
+
+def pbr_path(policy):
+    return InboundPath(token='awg', peer=policy['address'] + '/32',
+                       root_addr=policy['root_addr'], ns_addr=policy['ns_addr'],
+                       table=policy['table'], egress_dev=policy['egress_dev'],
+                       netns=NS, journal_path=PBR_JOURNAL)
+
+
+def remove_pbr(runtime):
+    if PBR_JOURNAL.exists():
+        policy = runtime.get('pbr')
+        if not policy or not pbr_path(policy).remove()['complete']:
+            raise PathError('Inbound PBR cleanup incomplete')
 
 
 def status():
@@ -164,12 +181,17 @@ def revoke(peer_id):
     peers = config.get('clients', {})
     if not isinstance(peer_id, str) or peer_id not in peers:
         raise ValueError('Клиент уже отозван или недоступен.')
+    policy = config.get('pbr')
+    if policy and policy['client'] == peer_id:
+        del config['pbr']
     del peers[peer_id]
     save(SETTINGS, config)
     if read(STATE).get('ready'):
         try:
             awg('set', IFACE, 'peer', peer_id, 'remove')
-        except (OSError, subprocess.SubprocessError):
+            if policy and policy['client'] == peer_id:
+                remove_pbr(read(STATE))
+        except (OSError, subprocess.SubprocessError, PathError):
             cmd('systemctl', 'stop', '--no-block', UNIT + '.service')
             raise ValueError('Клиент удалён из настроек. Сервер остановлен, запустите его заново.')
     return {'revoked': True}
@@ -195,7 +217,16 @@ def action(data):
 
 def interfaces():
     config = read(SETTINGS)
+    if PBR_JOURNAL.exists():
+        raise PathError('Previous inbound PBR cleanup is incomplete')
     runtime = bind_options(config['port'])
+    policy = config.get('pbr')
+    if policy is not None:
+        peer = config['clients'].get(policy['client'])
+        if peer is None:
+            raise PathError('Inbound PBR refers to an unknown client')
+        runtime['pbr'] = {**policy, 'address': peer['address']}
+        path = pbr_path(runtime['pbr'])
     save(STATE, runtime)
     cmd('ip', 'netns', 'add', NS)
     engine = subprocess.Popen([str(ROOT / 'bin/amneziawg-go'), '-f', IFACE],
@@ -215,6 +246,12 @@ def interfaces():
     cmd('ip', '-n', NS, 'addr', 'add', f'{SERVER}/{NETWORK.prefixlen}', 'dev', IFACE)
     cmd('ip', '-n', NS, 'link', 'set', 'lo', 'up')
     cmd('ip', '-n', NS, 'link', 'set', IFACE, 'up')
+    if policy is not None:
+        if cmd('sysctl', '-n', 'net.ipv4.ip_forward') != '1':
+            raise PathError('Inbound PBR requires IPv4 forwarding on the gateway')
+        path.install()
+        cmd('ip', 'netns', 'exec', NS, 'sysctl', '-w',
+            f'net.ipv4.conf.{IFACE}.forwarding=1')
     web = RUN / 'www'
     web.mkdir(exist_ok=True)
     (web / 'index.html').write_text('AmneziaWG LTE OK\n')
@@ -239,6 +276,7 @@ def cleanup():
     config = read(STATE)
     if config:
         firewall(config, '-D', check=False)
+        remove_pbr(config)
         cmd('ip', 'netns', 'del', NS, check=False)
         cmd('ip', 'link', 'del', IFACE, check=False)
         STATE.unlink(missing_ok=True)

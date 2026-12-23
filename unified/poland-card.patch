@@ -1,0 +1,8 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -143 +143 @@
+-      h('div',{className:'awg-field'},h(NativeInput,{label:'Название',variant:'secondary',width:'100%',value:form.name,onChange:e=>edit('name',e?.target?e.target.value:String(e)),disabled:!!busy,maxLength:64})),
++      h('label',{className:'awg-field'},h('span',{className:'awg-label'},'Название'),h('input',{type:'text',value:form.name,onChange:e=>edit('name',e.target.value),disabled:!!busy,maxLength:64})),
+@@ -150 +150 @@
+-    selected&&h('section',{className:'awg-section'},h('h3',null,'Политики UniFi'),selected.policyList.length?selected.policyList.map(p=>h('span',{className:'awg-policy',key:p._id},p.description||p.name||'Политика')):h('p',{className:'awg-muted'},'Пока нет политик'),h('div',{className:'awg-field'},h(NativeLink,{to:policyPath},'Настроить политики')),h('p',{className:'awg-small'},'Выберите VPN «'+form.name+'» и включите Kill Switch. Правила продолжат работать при переходе на резерв.')),
++    selected&&h('section',{className:'awg-section'},h('h3',null,'Политики UniFi'),selected.policyList.length?selected.policyList.map(p=>h('span',{className:'awg-policy',key:p._id},p.description||p.name||'Политика')):h('p',{className:'awg-muted'},'Пока нет политик'),typeof policyPath==='string'&&h('div',{className:'awg-field'},h('a',{className:'awg-file',href:policyPath},'Настроить политики')),h('p',{className:'awg-small'},'Выберите VPN «'+form.name+'» и включите Kill Switch. Правила продолжат работать при переходе на резерв.')),
