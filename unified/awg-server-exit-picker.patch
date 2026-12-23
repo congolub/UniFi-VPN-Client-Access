@@ -1,0 +1,26 @@
+--- a/panel-module.js
++++ b/panel-module.js
+@@ -674 +674 @@
+-  async function act(action,id){
++  async function act(action,id,table){
+@@ -680 +680 @@
+-        body:JSON.stringify({action,id,port:Number(state?.port||port),name})});
++        body:JSON.stringify({action,id,table,port:Number(state?.port||port),name})});
+@@ -690 +690 @@
+-    h('p',null,'Профили сохраняются после остановки и перезагрузки. Доступ открыт к проверочной странице.'),
++    h('p',null,'Профили сохраняются после остановки и перезагрузки. Для маршрутизации добавьте нужные сети в AllowedIPs на клиенте.'),
+@@ -706,0 +707,14 @@
++        h('form',{key:peer.id+':'+peer.exit_table,onSubmit:e=>{
++          e.preventDefault();
++          const choice=e.currentTarget.elements.namedItem('exit').value;
++          if(state.running&&String(peer.exit_table??'')!==choice&&
++            !window.confirm('Сохранить выход и перезапустить сервер AWG? Все входящие клиенты кратковременно отключатся.'))return;
++          act('set-exit',peer.id,choice===''?null:Number(choice));
++        }},
++          h('label',{className:'awg-field'},'VPN-выход для '+peer.name,
++            h('select',{name:'exit',defaultValue:peer.exit_table??'',disabled:busy},
++              h('option',{value:''},'Без VPN-выхода'),
++              peer.exit_table!=null&&!(state.exits||[]).some(exit=>exit.table===peer.exit_table)&&
++                h('option',{value:peer.exit_table,disabled:true},'Выход недоступен · '+peer.exit_table),
++              (state.exits||[]).map(exit=>h('option',{key:exit.table,value:exit.table},exit.label)))),
++          h('button',{type:'submit',disabled:busy},'Сохранить выход')),

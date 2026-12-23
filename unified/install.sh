@@ -47,6 +47,7 @@ installer.write_text(source.replace(
 PYTHON
 python3 network_compat.py .
 patch --batch --forward --fuzz=0 -p1 < "$HERE/poland-card.patch"
+patch --batch --forward --fuzz=0 -p1 < "$HERE/awg-server-exit-picker.patch"
 cp -- "$HERE/vpn_access_pilot.py" "$HERE/site_magic_transit.py" .
 cp -- "$HERE/verify_upgrade.py" .
 cp -- "$HERE/health_check.py" .

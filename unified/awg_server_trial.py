@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,74 @@ def remove_pbr(runtime, client_id=None):
         raise PathError('Inbound PBR cleanup incomplete')
 
 
+def exits():
+    """Only offer marked UniFi VPN-client tables with an unambiguous default."""
+    rules = json.loads(cmd('ip', '-j', '-4', 'rule', 'show'))
+    tables = {}
+    for rule in rules:
+        name = str(rule.get('table', ''))
+        match = re.fullmatch(r'([0-9]+)(?:\.wgclt[0-9]+)?', name)
+        if rule.get('fwmark') is None or not match:
+            continue
+        number = int(match[1])
+        if 1 <= number <= 250:
+            tables.setdefault(number, set()).add(name)
+    result = []
+    for number, names in sorted(tables.items()):
+        if len(names) != 1:
+            continue
+        name = next(iter(names))
+        try:
+            routes = json.loads(cmd('ip', '-j', '-4', 'route', 'show', 'table', name))
+        except subprocess.CalledProcessError:
+            continue  # A policy rule can outlive its inactive routing table.
+        defaults = [row for row in routes if row.get('dst') == 'default']
+        if len(defaults) != 1:
+            continue
+        device = defaults[0].get('dev', '')
+        if re.fullmatch(r'wgclt[0-9]+', device) and 'linkdown' not in defaults[0].get('flags', []):
+            result.append({'table': number, 'egress_dev': device,
+                           'label': f'{device} · таблица {number}'})
+    return result
+
+
+def set_exit(peer_id, table):
+    config = read(SETTINGS)
+    peer = config.get('clients', {}).get(peer_id) if isinstance(peer_id, str) else None
+    if peer is None:
+        raise PathError('Клиент не найден')
+    available = exits() if table is not None else []
+    choice = next((item for item in available if type(table) is int and item['table'] == table), None)
+    if table is not None and choice is None:
+        raise PathError('Выбранный VPN-выход недоступен')
+    previous = policies(config.get('pbr'))
+    current = next((item for item in previous if item.get('client') == peer_id), None)
+    if (current is None and choice is None) or (current and choice
+            and current['table'] == table and current['egress_dev'] == choice['egress_dev']):
+        return {'saved': True}
+    updated = [item for item in previous if item.get('client') != peer_id]
+    if choice:
+        slot = int(ipaddress.IPv4Address(peer['address'])) - int(SERVER)
+        base = ipaddress.IPv4Address('198.18.79.0') + 4 * (slot - 1)
+        updated.append(dict(client=peer_id, table=table, egress_dev=choice['egress_dev'],
+                            root_addr=f'{base + 1}/30', ns_addr=f'{base + 2}/30'))
+    candidate = {**config, 'pbr': updated}
+    prepare_pbr(candidate)
+    if updated and cmd('sysctl', '-n', 'net.ipv4.ip_forward') != '1':
+        raise PathError('Для VPN-выхода требуется IPv4 forwarding')
+    running = bool(read(STATE).get('ready'))
+    if STATE.exists() and not running:
+        raise PathError('Дождитесь завершения запуска или остановки сервера')
+    save(SETTINGS, candidate)
+    if running:
+        try:
+            cmd('systemctl', 'restart', '--no-block', UNIT + '.service')
+        except (OSError, subprocess.SubprocessError):
+            save(SETTINGS, config)
+            raise
+    return {'saved': True, 'restarting': running}
+
+
 def status():
     config = read(SETTINGS)
     runtime = read(STATE)
@@ -140,8 +209,10 @@ def status():
                        (line.split() for line in awg('show', IFACE, 'transfer').splitlines())}
         except subprocess.CalledProcessError:
             running = False
-    return {'running': running, 'port': config.get('port'),
+    assigned = {item['client']: item['table'] for item in policies(config.get('pbr'))}
+    return {'running': running, 'port': config.get('port'), 'exits': exits(),
             'clients': [{'id': key, 'name': peer['name'], 'address': peer['address'],
+                         'exit_table': assigned.get(key),
                          'handshake': int(stamps.get(key, 0)), 'received': traffic.get(key, 0)}
                         for key, peer in config.get('clients', {}).items()]}
 
@@ -264,6 +335,10 @@ def action(data):
             return client(data.get('name'))
         if operation == 'revoke':
             return revoke(data.get('id'))
+        if operation == 'set-exit':
+            if 'table' not in data:
+                raise PathError('Выберите VPN-выход или отключите политику')
+            return set_exit(data.get('id'), data['table'])
         raise ValueError('Неизвестное действие.')
 
 

@@ -383,7 +383,7 @@ class InboundPath:
                       if name.startswith(NAMESPACE + '-') and name not in owned
                       and name not in self.sibling_links)
 
-    def table_egress(self) -> tuple[str, str] | None:
+    def table_egress(self) -> tuple[str | None, str] | None:
         """Existing default route of the selected table as (gateway, device).
 
         Read-only discovery: this module never installs a default into a table it
@@ -391,8 +391,9 @@ class InboundPath:
         """
         for line in self._runner('ip', '-4', 'route', 'show', 'table', str(self.table)).splitlines():
             parts = line.split()
-            if parts[:1] == ['default'] and 'via' in parts and 'dev' in parts:
-                return parts[parts.index('via') + 1], parts[parts.index('dev') + 1]
+            if parts[:1] == ['default'] and 'dev' in parts:
+                gateway = parts[parts.index('via') + 1] if 'via' in parts else None
+                return gateway, parts[parts.index('dev') + 1]
         return None
 
     def main_gateway(self) -> str:

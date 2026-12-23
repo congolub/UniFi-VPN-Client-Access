@@ -1,5 +1,11 @@
 # Persistent inbound PBR (candidate)
 
+In VPN Suite → AmneziaWG Server, select a VPN exit for an existing client
+and save. Saving a changed assignment while the server is running restarts
+the inbound server, briefly disconnecting all inbound clients. Only UniFi
+VPN client interfaces with an active default route are offered. Select
+“Без VPN-выхода” to remove an assignment.
+
 The inbound service loads an optional `pbr` array from its existing
 `inbound-server/settings.json`. A single object from an earlier installation
 is still accepted. Each element has these fields:
@@ -10,7 +16,7 @@ is still accepted. Each element has these fields:
 - `table`: number of an existing IPv4 routing table with a default route.
 - `egress_dev`: interface used by that default route.
 
-Configure this only while the inbound service is stopped. Keep the original
+Edit the file directly only while the inbound service is stopped. Keep the original
 settings file permissions. The gateway must already forward IPv4 and the
 egress must already provide a working return path. The client profile needs
 an AllowedIPs entry for each destination intended to use the tunnel. The
