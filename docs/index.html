@@ -9,25 +9,35 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main,nav,footer{width:min(1100px,calc(100% - 40px));margin:auto}
 nav{display:flex;justify-content:space-between;align-items:center;padding:21px 0;border-bottom:1px solid var(--line);gap:12px}nav strong{font-size:14px}a{color:var(--accent);text-underline-offset:4px}a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}.hero{padding:58px 0 36px}h1{font-size:clamp(35px,7vw,70px);letter-spacing:-.055em;line-height:1;max-width:850px;margin:0 0 20px}h2{font-size:27px;letter-spacing:-.025em;margin:0 0 14px}h3{font-size:17px;margin:0 0 6px}p{margin:0;color:var(--muted)}.hero p{max-width:650px;font-size:18px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}.button{border:1px solid var(--line);padding:9px 14px;border-radius:6px;text-decoration:none}.primary{background:var(--accent);color:#102521;border-color:var(--accent);font-weight:700}section{padding:26px 0;border-top:1px solid var(--line)}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.grid article{padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.table{border:1px solid var(--line);border-radius:8px;overflow:auto;margin:12px 0 16px}table{width:100%;min-width:620px;border-collapse:collapse;text-align:left}caption{padding:10px 14px;text-align:left;background:var(--panel);color:var(--muted)}th,td{padding:10px 14px;border-top:1px solid var(--line);vertical-align:top}th{background:var(--panel)}.pass{color:var(--accent);font-weight:600}ol{padding-left:22px;color:var(--muted)}li{margin-bottom:8px}li strong{color:var(--ink)}footer{padding:22px 0 38px;border-top:1px solid var(--line);color:var(--muted)}@media(max-width:640px){.hero{padding-top:40px}.grid{grid-template-columns:1fr}main,nav,footer{width:calc(100% - 28px)}}
 </style>
-<nav><strong>VPN Client Access</strong><a href="https://github.com/congolub/UniFi-VPN-Client-Access">GitHub</a></nav>
+<nav><strong>VPN Suite для UniFi</strong><a href="https://github.com/congolub/UniFi-VPN-Client-Access">GitHub</a></nav>
 <main>
 <header class="hero">
 <h1>VPN Suite 0.5.1</h1>
-<p>Выберите, к каким сетям и сервисам получит доступ каждый клиент домашнего WireGuard. Панель берёт названия серверов, клиентов, сетей и правил прямо из UniFi.</p>
+<p>Управляйте VPN-туннелями, доступом клиентов и маршрутами между площадками в одной вкладке UniFi. Откройте Settings → VPN → VPN Suite.</p>
 <div class="actions"><a class="button primary" href="https://github.com/congolub/UniFi-VPN-Client-Access/blob/main/INSTALL.md">Установка</a><a class="button" href="#compatibility">Совместимость</a></div>
 </header>
 <section>
 <h2>Пять разделов VPN Suite</h2>
 <p>Исходящий и входящий AmneziaWG, Sidegate / Xray, доступ VPN-клиентов и транзит Site Magic доступны в Settings → VPN → VPN Suite. <a href="https://github.com/congolub/UniFi-VPN-Client-Access/tree/main/unified">Единый установщик из main</a> проверяет или устанавливает Sidegate на том же шлюзе.</p>
 <div class="grid">
-<article><h3>Кто подключается</h3><p>Отдельный набор для каждого клиента, общий выбор для нескольких или один набор на весь сервер. Новые клиенты наследуют общий набор.</p></article>
-<article><h3>К каким сетям есть доступ</h3><p>Разрешайте отдельные домашние подсети и сети Site Magic. При выборе нескольких клиентов прочерк показывает настройки, которые действуют только у части.</p></article>
-<article><h3>Куда идёт интернет-трафик</h3><p>Подключайте существующие правила UniFi, например для выхода через AmneziaWG. Для остального трафика выбирайте WAN или оставьте выбор за UniFi.</p></article>
+<article><h3>AmneziaWG Client</h3><p>Импортируйте исходящие туннели, проверяйте HTTPS-доступ, смотрите историю и настройте резерв с автоматическим возвратом.</p></article>
+<article><h3>AmneziaWG Server</h3><p>Выдавайте постоянные QR-профили, отзывайте доступ и назначайте свой VPN-выход каждому входящему клиенту.</p></article>
+<article><h3>Sidegate / Xray</h3><p>Открывайте панель Sidegate из VPN Suite. Авторизация и управление туннелями остаются в Sidegate.</p></article>
+<article><h3>Доступ VPN-клиентов</h3><p>Для одного, нескольких или всех клиентов WireGuard назначайте домашние сети, Site Magic, правила UniFi и WAN для остального трафика.</p></article>
+<article><h3>Транзит Site Magic</h3><p>Выбирайте интернет-выход для трафика, уже поступающего с другой площадки. Домашние и межсайтовые маршруты сохраняются.</p></article>
 </div>
 </section>
+<section id="inbound-pbr">
+<h2>Отдельный выход для каждого входящего AWG-клиента</h2>
+<ol>
+<li>В <strong>AmneziaWG Server</strong> найдите клиента и выберите его VPN-выход.</li>
+<li>Сохраните выбор. Если сервер уже работает, он перезапустится и на короткое время отключит входящих клиентов.</li>
+<li>Добавьте нужные IPv4-назначения в <code>AllowedIPs</code> на клиенте. Выданный QR-профиль автоматически не меняется.</li>
+</ol>
+<p>«Без VPN-выхода» снимает назначение. Отзыв одного клиента удаляет его доступ и политику, сохраняя назначения остальных.</p>
+</section>
 <section>
-<h2>Как это работает</h2>
-<p>Входящий AmneziaWG выдаёт и отзывает QR. Постоянные назначения PBR для его клиентов ещё в разработке.</p>
+<h2>Как проверить правила штатного WireGuard</h2>
 <ol>
 <li><strong>Сделайте бэкап.</strong> Панель сохранит текущие назначения как точку восстановления.</li>
 <li><strong>Выберите клиентов и настройки.</strong> Уже действующие назначения отмечены в форме.</li>
@@ -46,7 +56,7 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:21px 0
 <tr><th scope="row">UCG-Fiber</th><td>6.1.7</td><td>11.1.58</td><td>0.3.5</td><td class="pass">Проверено на рабочей установке</td></tr>
 <tr><th scope="row">UCG-Fiber после обновления</th><td>6.1.7</td><td>11.1.61</td><td>0.3.5</td><td class="pass">Панель, службы и маршруты сохранились</td></tr>
 <tr><th scope="row">UCG-Fiber</th><td>6.1.11</td><td>11.1.65</td><td>0.3.5</td><td>Существующая установка работает, проверка установщика пройдена. Полная установка не проверялась.</td></tr>
-<tr><th scope="row">UCG-Fiber после обновления</th><td>6.1.12</td><td>11.2.51</td><td>0.3.5</td><td>Все четыре вкладки открываются. PBR и транзит сохранены. Тест трафика Sidegate на этой версии ещё ожидается.</td></tr>
+<tr><th scope="row">UCG-Fiber после обновления</th><td>6.1.12</td><td>11.2.51</td><td>0.3.5</td><td>Проверены обновление и откат варианта с одним входящим назначением и реальный трафик WireGuard PBR и Site Magic.</td></tr>
 <tr><th scope="row">UCG-Fiber, более ранние версии</th><td>—</td><td>—</td><td>—</td><td>Не проверено</td></tr>
 <tr><th scope="row">UDR7</th><td>6.1.7</td><td>11.1.58</td><td><a href="https://github.com/congolub/UniFi-AmneziaWG/tree/main/compat/network-11.1.58">0.3.5 с патчем</a></td><td>Установка и чтение каталога проверены. Трафик не проверялся.</td></tr>
 <tr><th scope="row">UCG Ultra</th><td>6.1.7</td><td>11.1.61</td><td>0.3.5</td><td>Установлено пользователем с ручным обходом ошибок. Повторный тест исправленного установщика ожидается.</td></tr>
@@ -54,7 +64,8 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:21px 0
 </tbody>
 </table>
 </div>
-<p>На UCG-Fiber проверены индивидуальные назначения, общий набор, подключение нового клиента, восстановление и ребут. Групповое редактирование проверено в интерфейсе. Чистая установка публичного пакета остаётся отдельным тестом.</p>
+<p>В изолированной Linux-VM два входящих AWG-клиента одновременно работали через разные выходы. После отзыва первого второй сохранил доступ. Выбор выходов в панели проверен регрессионным тестом. Многоклиентский вариант на шлюзе пока не развёрнут.</p>
+<p><a href="https://github.com/congolub/UniFi-VPN-Client-Access/blob/main/VPN-SUITE-STATUS.md">Полный отчёт о проверках</a></p>
 <div class="actions"><a class="button" href="https://github.com/congolub/UniFi-VPN-Client-Access/blob/main/COMPATIBILITY.md">Все сценарии проверки</a><a class="button" href="https://github.com/congolub/UniFi-VPN-Client-Access/issues/new?template=compatibility.md">Сообщить результат</a></div>
 </section>
 </main>
