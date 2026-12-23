@@ -214,7 +214,8 @@ class InboundPath:
 
     def __init__(self, *, token: str, peer: str, root_addr: str, ns_addr: str,
                  table: int, egress_dev: str, netns: str = 'awgm',
-                 journal_path: Path = JOURNAL_PATH, runner=run) -> None:
+                 journal_path: Path = JOURNAL_PATH, runner=run,
+                 namespace_table: int | None = None, sibling_links=()) -> None:
         self._runner = runner
         if not TOKEN_RE.fullmatch(str(token)):
             raise PathError('Namespace token must be 1-8 lowercase letters or digits')
@@ -239,6 +240,10 @@ class InboundPath:
         self.table_name = table_name(token)
         self.ns_ip = str(ipaddress.IPv4Interface(self.ns_addr).ip)
         self.root_ip = str(ipaddress.IPv4Interface(self.root_addr).ip)
+        self.namespace_table = namespace_table
+        self.sibling_links = set(sibling_links)
+        self.gate_chain = GATE_CHAIN if namespace_table is None else f'VPNINB_{token}_IN'
+        self.reply_chain = REPLY_CHAIN if namespace_table is None else f'VPNINB_{token}_OUT'
         self.plan = self._build_plan()
 
     # ---- command plans ----------------------------------------------------
@@ -254,6 +259,17 @@ class InboundPath:
         usable path or leak neighbour traffic.
         """
         netns = ('ip', 'netns', 'exec', self.netns)
+        ns_default = [*netns, 'ip', 'route', 'add', 'default', 'via', self.root_ip,
+                      'dev', self.ns_link]
+        if self.namespace_table is None:
+            ns_routes = [ns_default]
+        else:
+            table = str(self.namespace_table)
+            ns_routes = [
+                ns_default + ['onlink', 'table', table],
+                [*netns, 'ip', 'rule', 'add', 'from', self.peer,
+                 'table', table, 'priority', table],
+            ]
         return [
             # 1. dedicated veth; peer end enslaved to the AWG netns atomically
             ['ip', 'link', 'add', self.link, 'type', 'veth', 'peer', 'name',
@@ -268,16 +284,16 @@ class InboundPath:
             #    in DROP. The INPUT drop is explicit: even on a host whose INPUT
             #    policy is ACCEPT, nothing may reach the transit address or the
             #    dedicated link from outside.
-            ['iptables', '-w', '3', '-N', GATE_CHAIN],
-            ['iptables', '-w', '3', '-I', GATE_CHAIN, '1', '-i', self.link, '-s', self.peer,
+            ['iptables', '-w', '3', '-N', self.gate_chain],
+            ['iptables', '-w', '3', '-I', self.gate_chain, '1', '-i', self.link, '-s', self.peer,
              '-o', self.egress_dev, '-j', 'ACCEPT'],
-            ['iptables', '-w', '3', '-A', GATE_CHAIN, '-j', 'DROP'],
-            ['iptables', '-w', '3', '-I', 'FORWARD', '1', '-i', self.link, '-j', GATE_CHAIN],
-            ['iptables', '-w', '3', '-N', REPLY_CHAIN],
-            ['iptables', '-w', '3', '-I', REPLY_CHAIN, '1', '-o', self.link, '-d', self.peer,
+            ['iptables', '-w', '3', '-A', self.gate_chain, '-j', 'DROP'],
+            ['iptables', '-w', '3', '-I', 'FORWARD', '1', '-i', self.link, '-j', self.gate_chain],
+            ['iptables', '-w', '3', '-N', self.reply_chain],
+            ['iptables', '-w', '3', '-I', self.reply_chain, '1', '-o', self.link, '-d', self.peer,
              '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT'],
-            ['iptables', '-w', '3', '-A', REPLY_CHAIN, '-j', 'DROP'],
-            ['iptables', '-w', '3', '-I', 'FORWARD', '1', '-o', self.link, '-j', REPLY_CHAIN],
+            ['iptables', '-w', '3', '-A', self.reply_chain, '-j', 'DROP'],
+            ['iptables', '-w', '3', '-I', 'FORWARD', '1', '-o', self.link, '-j', self.reply_chain],
             ['iptables', '-w', '3', '-I', 'INPUT', '1', '-i', self.link, '-j', 'DROP'],
             # 5. links up, then forwarding only per-interface inside the netns
             ['ip', 'link', 'set', self.link, 'up'],
@@ -289,8 +305,7 @@ class InboundPath:
             ['ip', 'route', 'add', self.peer, 'via', self.ns_ip, 'dev', self.link],
             # 7. netns transit default via the root end only. The existing AWG
             #    peer /32 route and address are preserved, never re-added.
-            [*netns, 'ip', 'route', 'add', 'default', 'via', self.root_ip,
-             'dev', self.ns_link],
+            *ns_routes,
             # 8. policy last: scoped by ingress (root veth) AND source
             ['ip', 'rule', 'add', 'iif', self.link, 'from', self.peer.split('/')[0],
              'table', str(self.table), 'priority', '10000'],
@@ -299,8 +314,8 @@ class InboundPath:
     def hook_teardown(self) -> list[list[str]]:
         """Unlink the hooks this plan installs (deletion is positional, not by text)."""
         return [
-            ['iptables', '-w', '3', '-D', 'FORWARD', '-i', self.link, '-j', GATE_CHAIN],
-            ['iptables', '-w', '3', '-D', 'FORWARD', '-o', self.link, '-j', REPLY_CHAIN],
+            ['iptables', '-w', '3', '-D', 'FORWARD', '-i', self.link, '-j', self.gate_chain],
+            ['iptables', '-w', '3', '-D', 'FORWARD', '-o', self.link, '-j', self.reply_chain],
             ['iptables', '-w', '3', '-D', 'INPUT', '-i', self.link, '-j', 'DROP'],
         ]
 
@@ -319,6 +334,8 @@ class InboundPath:
                 return [*netns, 'ip', '-4', 'addr', 'del', tail[4], 'dev', tail[-1]]
             if tail[:3] == ['ip', 'route', 'add']:
                 return [*netns, 'ip', 'route', 'del'] + tail[3:]
+            if tail[:3] == ['ip', 'rule', 'add']:
+                return [*netns, 'ip', 'rule', 'del'] + tail[3:]
             if tail[:2] == ['sysctl', '-w']:
                 key = tail[2].split('=', 1)[0]
                 return [*netns, 'sysctl', '-w', f'{key}=0']
@@ -363,7 +380,8 @@ class InboundPath:
         """Links sharing our namespace prefix but not this exact token."""
         owned = {self.link, self.ns_link}
         return sorted(name for name in names
-                      if name.startswith(NAMESPACE + '-') and name not in owned)
+                      if name.startswith(NAMESPACE + '-') and name not in owned
+                      and name not in self.sibling_links)
 
     def table_egress(self) -> tuple[str, str] | None:
         """Existing default route of the selected table as (gateway, device).
@@ -401,7 +419,7 @@ class InboundPath:
         if self.netns not in namespaces:
             raise PathError(f'AWG netns {self.netns} is not present; refusing to create it')
         chains = parse_chain_names(self._runner('iptables', '-w', '3', '-S'))
-        if {GATE_CHAIN, REPLY_CHAIN}.intersection(chains):
+        if {self.gate_chain, self.reply_chain}.intersection(chains):
             raise PathError('Foreign firewall chain already exists')
 
     # ---- ownership journal ------------------------------------------------

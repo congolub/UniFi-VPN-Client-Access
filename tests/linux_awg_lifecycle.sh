@@ -2,6 +2,7 @@
 set -eu
 umask 077
 cd "$1"
+export AWG_SECOND="${2:-}"
 export PATH="$PWD/bin:$PATH"
 exec unshare --mount --net --propagation private sh -eu -c '
 mount -t tmpfs tmpfs /run
@@ -40,6 +41,7 @@ ip netns exec client awg set clawg private-key /run/client.key peer "$(cat /run/
 ip -n client addr add 198.18.78.2/32 dev clawg
 ip -n client link set clawg up
 ip -n client route add 203.0.113.9/32 dev clawg
+if [ -n "$AWG_SECOND" ]; then . "$AWG_SECOND"; fi
 probe() { ip netns exec client ping -q -c 2 -W 2 203.0.113.9; }
 start() {
     setsid python3 -B awg_server_trial.py serve &
@@ -58,6 +60,16 @@ stop() {
 }
 start
 probe
+if [ -n "$AWG_SECOND" ]; then
+    probe_second
+    python3 -B -c "from pathlib import Path; import awg_server_trial as s; print(s.action(dict(action=\"revoke\",id=Path(\"/run/client.pub\").read_text().strip())))"
+    if probe; then exit 1; fi
+    probe_second
+    test ! -e /run/vpn-suite-awg-server/pbr-1.json
+    test -s /run/vpn-suite-awg-server/pbr-2.json
+    stop
+    exit 0
+fi
 stop
 start
 ip netns exec client ping -q -c 25 -W 1 203.0.113.9

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from inbound_pbr_path import InboundPath, PathError
+from inbound_pbr_path import InboundPath, PathError, link_name
 
 ROOT = Path(__file__).resolve().parent
 RUN = Path('/run/vpn-suite-awg-server')
@@ -65,18 +65,67 @@ def save(path, config):
             Path(temporary.name).unlink(missing_ok=True)
 
 
-def pbr_path(policy):
-    return InboundPath(token='awg', peer=policy['address'] + '/32',
+def pbr_path(policy, siblings=()):
+    address = ipaddress.IPv4Address(policy['address'])
+    legacy = 'slot' not in policy
+    slot = int(address) - int(SERVER)
+    if not legacy and (not 1 <= slot <= 16 or policy['slot'] != slot):
+        raise PathError('Inbound PBR address is outside the client slots')
+    token = 'awg' if legacy else f'p{slot}'
+    return InboundPath(token=token, peer=str(address) + '/32',
                        root_addr=policy['root_addr'], ns_addr=policy['ns_addr'],
                        table=policy['table'], egress_dev=policy['egress_dev'],
-                       netns=NS, journal_path=PBR_JOURNAL)
+                       netns=NS, journal_path=PBR_JOURNAL if legacy else RUN / f'pbr-{slot}.json',
+                       namespace_table=None if legacy else 10000 + slot,
+                       sibling_links=siblings)
 
 
-def remove_pbr(runtime):
+def policies(value):
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        return [value]
+    if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
+        raise PathError('Inbound PBR settings must contain policy objects')
+    return value
+
+
+def prepare_pbr(config):
+    result = []
+    clients, ranges = set(), []
+    for policy in policies(config.get('pbr')):
+        client_id = policy.get('client')
+        peer = config['clients'].get(client_id)
+        if peer is None or client_id in clients:
+            raise PathError('Inbound PBR requires distinct existing clients')
+        clients.add(client_id)
+        slot = int(ipaddress.IPv4Address(peer['address'])) - int(SERVER)
+        entry = {**policy, 'address': peer['address'], 'slot': slot}
+        transit = ipaddress.IPv4Network(pbr_path(entry).transit)
+        if transit.overlaps(NETWORK) or any(transit.overlaps(other) for other in ranges):
+            raise PathError('Inbound PBR transit networks must be disjoint')
+        ranges.append(transit)
+        result.append(entry)
+    return result
+
+
+def remove_pbr(runtime, client_id=None):
+    active = policies(runtime.get('pbr'))
+    paths = [(policy, pbr_path(policy)) for policy in active]
+    known = {path.journal_path for _, path in paths}
+    journals = set(RUN.glob('pbr-*.json'))
     if PBR_JOURNAL.exists():
-        policy = runtime.get('pbr')
-        if not policy or not pbr_path(policy).remove()['complete']:
-            raise PathError('Inbound PBR cleanup incomplete')
+        journals.add(PBR_JOURNAL)
+    if journals - known:
+        raise PathError('Unrecognized inbound PBR journal; refusing cleanup')
+    incomplete = False
+    for policy, path in reversed(paths):
+        if client_id is not None and policy['client'] != client_id:
+            continue
+        if path.journal_path.exists():
+            incomplete |= not path.remove()['complete']
+    if incomplete:
+        raise PathError('Inbound PBR cleanup incomplete')
 
 
 def status():
@@ -181,16 +230,19 @@ def revoke(peer_id):
     peers = config.get('clients', {})
     if not isinstance(peer_id, str) or peer_id not in peers:
         raise ValueError('Клиент уже отозван или недоступен.')
-    policy = config.get('pbr')
-    if policy and policy['client'] == peer_id:
-        del config['pbr']
+    active = policies(config.get('pbr'))
+    remaining = [policy for policy in active if policy.get('client') != peer_id]
+    if len(remaining) != len(active):
+        if remaining:
+            config['pbr'] = remaining
+        else:
+            del config['pbr']
     del peers[peer_id]
     save(SETTINGS, config)
     if read(STATE).get('ready'):
         try:
             awg('set', IFACE, 'peer', peer_id, 'remove')
-            if policy and policy['client'] == peer_id:
-                remove_pbr(read(STATE))
+            remove_pbr(read(STATE), peer_id)
         except (OSError, subprocess.SubprocessError, PathError):
             cmd('systemctl', 'stop', '--no-block', UNIT + '.service')
             raise ValueError('Клиент удалён из настроек. Сервер остановлен, запустите его заново.')
@@ -217,16 +269,12 @@ def action(data):
 
 def interfaces():
     config = read(SETTINGS)
-    if PBR_JOURNAL.exists():
+    if PBR_JOURNAL.exists() or any(RUN.glob('pbr-*.json')):
         raise PathError('Previous inbound PBR cleanup is incomplete')
     runtime = bind_options(config['port'])
-    policy = config.get('pbr')
-    if policy is not None:
-        peer = config['clients'].get(policy['client'])
-        if peer is None:
-            raise PathError('Inbound PBR refers to an unknown client')
-        runtime['pbr'] = {**policy, 'address': peer['address']}
-        path = pbr_path(runtime['pbr'])
+    active = prepare_pbr(config)
+    if active:
+        runtime['pbr'] = active
     save(STATE, runtime)
     cmd('ip', 'netns', 'add', NS)
     engine = subprocess.Popen([str(ROOT / 'bin/amneziawg-go'), '-f', IFACE],
@@ -246,10 +294,14 @@ def interfaces():
     cmd('ip', '-n', NS, 'addr', 'add', f'{SERVER}/{NETWORK.prefixlen}', 'dev', IFACE)
     cmd('ip', '-n', NS, 'link', 'set', 'lo', 'up')
     cmd('ip', '-n', NS, 'link', 'set', IFACE, 'up')
-    if policy is not None:
+    if active:
         if cmd('sysctl', '-n', 'net.ipv4.ip_forward') != '1':
             raise PathError('Inbound PBR requires IPv4 forwarding on the gateway')
-        path.install()
+        installed = []
+        for policy in active:
+            path = pbr_path(policy, installed)
+            path.install()
+            installed.append(link_name(path.token))
         cmd('ip', 'netns', 'exec', NS, 'sysctl', '-w',
             f'net.ipv4.conf.{IFACE}.forwarding=1')
     web = RUN / 'www'
